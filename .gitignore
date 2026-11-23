@@ -1,0 +1,14 @@
+# environment
+.venv/
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+.telemetry
+
+# data layers are rebuilt by the nightly kedro run (raw belongs in S3)
+data/
+
+# run logs and machine-specific config (API keys, local paths, S3 credentials)
+logs/
+conf/local/*
+!conf/local/.gitkeep

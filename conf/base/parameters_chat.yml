@@ -1,0 +1,33 @@
+# Chat service: agent and grader models, answer format, logging, tool defaults, peer levels.
+chat:
+  agent:
+    model: claude-sonnet-5-5
+    max_tokens: 16000
+    effort: medium
+    price_in_per_mtok: 2.0
+    price_out_per_mtok: 10.0
+    key_name: ANTHROPIC_KEY
+  answer_format:
+    max_sentences: 3
+    repair_attempts: 2
+    repair_max_tokens: 2000
+    repair_max_tool_chars: 20000
+  grader:
+    model: claude-opus-5-5
+    max_tokens: 4000
+    effort: low
+    price_in_per_mtok: 4.0
+    price_out_per_mtok: 20.0
+    max_tool_chars: 20000
+  logs:
+    max_logged_tool_chars: 20000
+    terminal_tool_chars: 1500
+  tools:
+    default_window_days: 28
+    rank_limit: 10
+    find_limit: 15
+    sample_requests: 8
+  analysis:
+    peer_level_parent:
+      District: Borough
+      Borough: City

@@ -1,0 +1,8 @@
+# Where each layer lives. To keep raw data off the server, point raw at S3 in conf/local/globals.yml (and put the
+# S3 credentials in conf/local/credentials.yml), e.g.  paths: {raw: s3://<bucket>/project-trash/01_raw}
+# The chat service reads only the final layer.
+paths:
+  raw: data/01_raw
+  intermediate: data/02_intermediate
+  model: data/03_model
+  final: data/04_final

@@ -1,0 +1,192 @@
+# The data catalog for both services, layer by layer as the nightly run flows: raw -> intermediate -> model -> final.
+# Layer locations are in globals.yml. The chat service reads only the final_ datasets.
+
+# ---------- 1. raw: full pull of every source (raw pipeline) ----------
+raw_311_calls:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.raw}/raw_311_calls.parquet
+
+raw_311_history:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.raw}/raw_311_history.parquet
+
+raw_permits:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.raw}/raw_permits.parquet
+
+raw_tonnage:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.raw}/raw_tonnage.parquet
+
+raw_weather:
+  type: json.JSONDataset
+  filepath: ${globals:paths.raw}/raw_weather.json
+
+raw_pluto:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.raw}/raw_pluto.parquet
+
+raw_restaurants:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.raw}/raw_restaurants.parquet
+
+raw_baskets:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.raw}/raw_baskets.parquet
+
+raw_districts:
+  type: text.TextDataset
+  filepath: ${globals:paths.raw}/raw_districts.geojson
+
+
+# ---------- 2. intermediate: aggregates (KG tables) and features (intermediate pipeline) ----------
+int_calendar_days:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/calendar_days.parquet
+  save_args: {index: false}
+
+int_places:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/places.parquet
+  save_args: {index: false}
+
+int_calls:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/calls.parquet
+  save_args: {index: false}
+
+int_sites:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/sites.parquet
+  save_args: {index: false}
+
+int_calls_recent:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/calls_recent.parquet
+  save_args: {index: false}
+
+int_observations_daily:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/observations_daily.parquet
+  save_args: {index: false}
+
+int_descriptors_daily:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/descriptors_daily.parquet
+  save_args: {index: false}
+
+int_observations_monthly:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/observations_monthly.parquet
+  save_args: {index: false}
+
+int_context_events:
+  type: pandas.CSVDataset
+  filepath: ${globals:paths.intermediate}/context_events.csv
+  load_args: {keep_default_na: false}
+
+int_feature_map:
+  type: pandas.CSVDataset
+  filepath: ${globals:paths.intermediate}/features/feature_map.csv
+  load_args: {keep_default_na: false}
+
+int_spine:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/features/spine.parquet
+  save_args: {index: false}
+
+"int_ft_{factor}":
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/features/ft_{factor}.parquet
+  save_args: {index: false}
+
+int_features:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/features/features.parquet
+  save_args: {index: false}
+
+
+# ---------- 3. model: the fitted model, validation, SHAP plots and scores (model pipeline) ----------
+model:
+  type: pickle.PickleDataset
+  filepath: ${globals:paths.model}/model.pkl
+
+model_validation_scores:
+  type: pandas.CSVDataset
+  filepath: ${globals:paths.model}/validation_scores.csv
+
+model_validation_summary:
+  type: json.JSONDataset
+  filepath: ${globals:paths.model}/validation_summary.json
+  save_args: {indent: 1}
+
+model_plot_validation:
+  type: matplotlib.MatplotlibDataset
+  filepath: ${globals:paths.model}/plot_validation.png
+  save_args: {format: png, dpi: 120, bbox_inches: tight}
+
+model_shap_plots:
+  type: matplotlib.MatplotlibDataset
+  filepath: ${globals:paths.model}/shap
+  save_args: {format: png, dpi: 120, bbox_inches: tight}
+
+model_scores:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.model}/scores.parquet
+  save_args: {index: false}
+
+
+# ---------- 4. final: what the chat service reads (final pipeline) ----------
+final_insights:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/insights.parquet
+  save_args: {index: false}
+
+final_driver_links:
+  type: pandas.CSVDataset
+  filepath: ${globals:paths.final}/driver_links.csv
+
+final_meta:
+  type: json.JSONDataset
+  filepath: ${globals:paths.final}/meta.json
+  save_args: {indent: 1}
+
+final_feature_map:
+  type: pandas.CSVDataset
+  filepath: ${globals:paths.final}/feature_map.csv
+  load_args: {keep_default_na: false}
+
+final_places:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/places.parquet
+  save_args: {index: false}
+
+final_sites:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/sites.parquet
+  save_args: {index: false}
+
+final_calls_recent:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/calls_recent.parquet
+  save_args: {index: false}
+
+final_observations_daily:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/observations_daily.parquet
+  save_args: {index: false}
+
+final_observations_monthly:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/observations_monthly.parquet
+  save_args: {index: false}
+
+final_descriptors_daily:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/descriptors_daily.parquet
+  save_args: {index: false}
+
+final_context_events:
+  type: pandas.CSVDataset
+  filepath: ${globals:paths.final}/context_events.csv
+  load_args: {keep_default_na: false}

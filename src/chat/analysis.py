@@ -1,0 +1,139 @@
+"""Calculations behind the tools: rolling windows, comparisons with the window before, peers and rankings. The model layer is in model_view.py.
+
+A window is a rolling week (7 days) or month (28 days) ending on the current day, or on an end date for a dated question.
+Every comparison is against the window of the same length just before it. Results are numbers only; nothing is classed as a problem.
+"""
+from functools import lru_cache
+
+import numpy as np
+import pandas as pd
+
+from . import store
+from .graph import DATA_END, DATA_START, KPIS, LEVELS, NAME_OF, SETTINGS, TYPE_OF, ancestor, under
+from .store import NotReportable, kpi_rate_per_1k, per_day, value
+
+PERIODS = {"week": 7, "month": 28}
+PEER_PARENT = SETTINGS["analysis"]["peer_level_parent"]
+
+
+def clean(x, digits=3):
+    return None if x is None or (isinstance(x, float) and (np.isnan(x) or np.isinf(x))) else round(float(x), digits)
+
+
+def window(end=None, period="month"):
+    """A rolling week or month ending on the current day (the latest data) or on an end date."""
+    if period not in PERIODS:
+        raise ValueError(f"period must be one of {', '.join(PERIODS)}")
+    e = min(pd.Timestamp(end) if end else DATA_END, DATA_END)
+    s = e - pd.Timedelta(days=PERIODS[period] - 1)
+    if s < DATA_START:
+        raise ValueError(f"data starts {DATA_START.date()}; the window {s.date()} to {e.date()} starts before it")
+    return s, e
+
+
+def previous_window(s, e):
+    """The window of the same length just before [s, e]."""
+    n = (e - s).days + 1
+    ps, pe = s - pd.Timedelta(days=n), s - pd.Timedelta(days=1)
+    if ps < DATA_START:
+        raise ValueError(f"no previous window before {s.date()}: data starts {DATA_START.date()}")
+    return ps, pe
+
+
+def gap(a, b):
+    return (a - b) / b if b else np.nan
+
+
+def change(metric, place_id, s, e):
+    """The window against the window just before it. KPIs: counts and the percent change; drivers: daily values and the percent change.
+    Also the same change one window earlier, to show whether the window before was itself unusual."""
+    ps, pe = previous_window(s, e)
+    out = {"window": [str(s.date()), str(e.date())], "previous_window": [str(ps.date()), str(pe.date())]}
+    if metric in KPIS:
+        n, pn = value(metric, place_id, s, e)[0], value(metric, place_id, ps, pe)[0]
+        out.update({"count": int(n), "previous_count": int(pn), "change": clean(gap(n, pn))})
+        try:
+            pps, ppe = previous_window(ps, pe)
+            out["previous_window_change"] = clean(gap(pn, value(metric, place_id, pps, ppe)[0]))
+        except ValueError:
+            out["previous_window_change"] = None
+        return out
+    r, owner = per_day(metric, place_id, s, e)
+    b, _ = per_day(metric, place_id, ps, pe)
+    out.update({"per_day": clean(r), "previous_per_day": clean(b), "change": clean(gap(r, b))})
+    if owner:
+        out["inherited_from"] = owner
+    return out
+
+
+def peers_of(place_id):
+    """Places of the same level in the same parent (districts in a borough); sites have no peers."""
+    level = TYPE_OF[place_id]
+    parent_level = PEER_PARENT.get(level)
+    if not parent_level:
+        return []
+    return [p for p in under(ancestor(place_id, parent_level), level) if p != place_id]
+
+
+def percentile(own, others):
+    others = [o for o in others if o is not None and not np.isnan(o)]
+    if own is None or np.isnan(own) or not others:
+        return None
+    return round(float(np.mean([o < own for o in others]) + 0.5 * np.mean([o == own for o in others])), 2)
+
+
+def rank_sites(kpi, scope, s, e, by="change", order="highest", n=10, min_calls=3):
+    """Sites inside scope by request count or change against the window before; both windows must lie in the recent window of request-level calls."""
+    if by == "rate":
+        raise NotReportable("sites have no housing count, so they rank by count or change, not by calls per 1,000 units")
+    ps, pe = previous_window(s, e)
+    if ps < store.SITE_START:
+        raise NotReportable(f"sites rank within the recent window of request-level calls ({store.SITE_START.date()} to {store.SITE_END.date()}), "
+                            f"which holds a week and the week before but not a month and the month before: use period week, or by count over the week")
+    c = store.place_calls(scope, None if kpi == "all" else kpi, ps, e)
+    now, before = c[c.day >= s].groupby("site_id").size(), c[c.day <= pe].groupby("site_id").size()
+    t = pd.DataFrame({"count": now, "previous_count": before}).fillna(0).astype(int)
+    if by == "change":
+        t = t[t.max(axis=1) >= min_calls]
+    else:
+        t = t[t["count"] > 0]
+    t["change"] = [clean(gap(a, b)) for a, b in zip(t["count"], t.previous_count)]
+    key = {"change": "change", "count": "count"}[by]
+    t = t[t[key].notna()].sort_values([key, "count"], ascending=order != "highest")
+    rows = [{**store.site_label(site), "count": int(r["count"]), "previous_count": int(r.previous_count), "change": r.change} for site, r in t.head(n).iterrows()]
+    rest = t.iloc[n:]
+    sites_by_count = t[t["count"] > 0]["count"].value_counts().sort_index(ascending=False)
+    return rows, len(t), {"not_shown": {"sites": len(rest), "requests": int(rest["count"].sum()), "previous_requests": int(rest.previous_count.sum())},
+                          "addresses_by_request_count": {f"{c} request" + ("s" if c != 1 else ""): int(n_) for c, n_ in sites_by_count.items()}}
+
+
+def rank(kpi, level, scope, s, e, by="change", order="highest", n=10, min_calls=10):
+    """Places of one level inside scope, by change against the window before, by calls per 1,000 residential units, or by count.
+    kpi="all" ranks each place once on all six trash KPIs combined, and names the KPIs that moved most inside it."""
+    if level == "Site":
+        return rank_sites(kpi, scope, s, e, by, order, n)
+    ps, pe = previous_window(s, e)
+    kpis = KPIS if kpi == "all" else [kpi]
+    rows = []
+    for p in under(scope, level):
+        counts = {k: (int(value(k, p, s, e)[0]), int(value(k, p, ps, pe)[0])) for k in kpis}
+        cnt, prev = sum(c for c, _ in counts.values()), sum(q for _, q in counts.values())
+        if by == "change" and max(cnt, prev) < min_calls:
+            continue
+        units = value("residential_units", p, s, e)[0]
+        row = {"id": p, "name": NAME_OF[p], "count": cnt, "previous_count": prev, "change": clean(gap(cnt, prev)),
+               "calls_per_1k_units": clean(cnt / units * 1000, 2) if units else None}
+        if kpi == "all":
+            moved = sorted(counts.items(), key=lambda kv: -abs(kv[1][0] - kv[1][1]))[:2]
+            row["kpis_that_moved_most"] = [{"kpi": k, "count": c, "previous_count": q, "change": clean(gap(c, q))} for k, (c, q) in moved]
+        rows.append(row)
+    key = {"change": "change", "rate": "calls_per_1k_units", "count": "count"}[by]
+    rows = [r for r in rows if r[key] is not None]
+    rows.sort(key=lambda r: r[key], reverse=(order == "highest"))
+    return rows[:n], len(rows), {}
+
+
+@lru_cache(maxsize=None)
+def descriptor_shares(kpi, entity_id, s, e):
+    counts = store.descriptor_counts(kpi, entity_id, s, e)
+    return (counts / counts.sum()).round(3).head(8).to_dict() if counts.sum() else {}

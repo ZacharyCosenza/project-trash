@@ -1,0 +1,143 @@
+"""Load the place hierarchy, sites, metrics, model links and data windows from conf/ (parameters, and the final layer of the data catalog),
+and refuse a setup that disagrees with itself.
+
+Places form a tree, City -> Borough -> District: every place has exactly one parent. Below the districts are sites: the address
+(or rounded location) of 311 trash requests. Sites are a table, not graph nodes; each belongs to one district, and request-level
+calls are held for the recent window only. Metrics are KPIs (the six 311 trash call types), drivers (each a feature of the weekly
+model, linked to KPIs by its SHAP values) and components (parts of a driver ratio).
+"""
+from pathlib import Path
+
+import networkx as nx
+import pandas as pd
+
+from .conf import ROOT, catalog, params
+
+PARAMS = params()
+CATALOG = catalog()
+SETTINGS = PARAMS["chat"]
+METRICS_CONFIG = PARAMS["metrics"]
+HERE = Path(__file__).resolve().parent
+META = CATALOG.load("final_meta")
+
+# ---------- places and sites ----------
+places = CATALOG.load("final_places")
+places[["parent_id", "aliases"]] = places[["parent_id", "aliases"]].fillna("")
+G_place = nx.DiGraph()
+for r in places[["place_id", "type", "name", "parent_id", "aliases"]].to_dict("records"):
+    G_place.add_node(r["place_id"], **{k: v for k, v in r.items() if k != "place_id"})
+for r in places.to_dict("records"):
+    if r["parent_id"]:
+        assert r["parent_id"] in G_place, f"{r['place_id']} points at an unknown parent {r['parent_id']}"
+        G_place.add_edge(r["place_id"], r["parent_id"])
+assert nx.is_directed_acyclic_graph(G_place), "the place hierarchy has a cycle"
+roots = [n for n in G_place if G_place.out_degree(n) == 0]
+assert roots == ["NYC"], f"the place hierarchy must have one root (NYC), found {roots}"
+assert all(G_place.out_degree(n) <= 1 for n in G_place), "a place sits in more than one parent"
+
+G_levels = nx.DiGraph()
+for u, v in G_place.edges:
+    G_levels.add_edge(G_place.nodes[u]["type"], G_place.nodes[v]["type"])
+assert nx.is_directed_acyclic_graph(G_levels), "place types form a cycle"
+LEVELS = ["Site"] + list(nx.topological_sort(G_levels))  # finest first
+
+SITES = CATALOG.load("final_sites").set_index("site_id")
+assert SITES.district.isin(list(G_place)).all(), "sites point at unknown districts"
+SITES_OF = SITES.groupby("district").groups
+
+
+class _Lookup(dict):
+    """Places by id, falling back to sites (so TYPE_OF and NAME_OF work for both)."""
+    def __init__(self, base, site_value):
+        super().__init__(base)
+        self.site_value = site_value
+
+    def __missing__(self, key):
+        if key in SITES.index:
+            return self.site_value(key)
+        raise KeyError(key)
+
+
+TYPE_OF = _Lookup({n: d["type"] for n, d in G_place.nodes(data=True)}, lambda s: "Site")
+NAME_OF = _Lookup({n: d["name"] for n, d in G_place.nodes(data=True)}, lambda s: SITES.address[s] or s)
+
+
+def is_site(entity_id):
+    return entity_id not in G_place and entity_id in SITES.index
+
+
+def ancestor(entity_id, level):
+    """The place at level that contains entity_id (itself if it is at that level)."""
+    if is_site(entity_id):
+        return entity_id if level == "Site" else ancestor(SITES.district[entity_id], level)
+    node = entity_id
+    while TYPE_OF[node] != level:
+        parents = list(G_place.successors(node))
+        if not parents:
+            return None
+        node = parents[0]
+    return node
+
+
+def path_up(entity_id):
+    out = [entity_id] + ([SITES.district[entity_id]] if is_site(entity_id) else [])
+    while parents := list(G_place.successors(out[-1])):
+        out.append(parents[0])
+    return out
+
+
+def nodes_of(level):
+    return sorted(n for n, d in G_place.nodes(data=True) if d["type"] == level)
+
+
+def under(entity_id, level):
+    """All places (or sites) of type level inside entity_id."""
+    if TYPE_OF[entity_id] == level:
+        return [entity_id]
+    if LEVELS.index(level) > LEVELS.index(TYPE_OF[entity_id]):
+        raise ValueError(f"{level} is above {TYPE_OF[entity_id]}: values roll up, they never split down")
+    if level == "Site":
+        return sorted(s for d in under(entity_id, "District") for s in SITES_OF.get(d, []))
+    return sorted(n for n in nx.ancestors(G_place, entity_id) if TYPE_OF[n] == level)
+
+
+# ---------- metrics ----------
+KPIS = METRICS_CONFIG["kpis"]
+for k, v in KPIS.items():
+    for key, val in METRICS_CONFIG["kpi_defaults"].items():
+        v.setdefault(key, val)
+DRIVERS = METRICS_CONFIG["drivers"]
+COMPONENTS = METRICS_CONFIG["components"]
+METRIC = {**{k: {**v, "kind": "kpi"} for k, v in KPIS.items()}, **{k: {**v, "kind": "driver"} for k, v in DRIVERS.items()}, **{k: {**v, "kind": "component"} for k, v in COMPONENTS.items()}}
+for m, spec in METRIC.items():
+    assert spec["measured_on"] in LEVELS, f"{m} is measured on {spec['measured_on']}, which is not a place level"
+    assert spec["time_grain"] in ("day", "month", "static"), f"{m} has an unknown time grain {spec['time_grain']}"
+    for part in ("numerator", "denominator", "weight"):
+        if part in spec:
+            assert spec[part] in METRIC, f"{m}: {part} {spec[part]} is not a metric"
+
+# ---------- model links: driver -> KPI, from the weekly model's SHAP values (nightly kedro run, final layer) ----------
+for name in ("final_feature_map", "final_driver_links"):
+    assert CATALOG.exists(name), f"{name} is missing: run kedro run (the nightly refresh)"
+FEATURE_MAP = CATALOG.load("final_feature_map")
+assert FEATURE_MAP.feature.is_unique, "a model feature is mapped to more than one driver or group"
+mapped = set(FEATURE_MAP.factor[FEATURE_MAP.factor_type == "driver"])
+assert not set(DRIVERS) - mapped, f"drivers with no model feature: {sorted(set(DRIVERS) - mapped)}; map them in parameters_model_features.yml or remove them from parameters_metrics.yml"
+assert not mapped - set(DRIVERS), f"model features mapped to unknown drivers: {sorted(mapped - set(DRIVERS))}"
+FACTORS = {f: (g.factor_type.iat[0], list(g.feature)) for f, g in FEATURE_MAP.groupby("factor", sort=False)}
+GROUPS = {f: g.factor_definition.iat[0] for f, g in FEATURE_MAP[FEATURE_MAP.factor_type == "group"].groupby("factor", sort=False)}
+links = CATALOG.load("final_driver_links")
+assert set(links.kpi) <= set(KPIS), f"model links name unknown KPIs: {sorted(set(links.kpi) - set(KPIS))}"
+assert set(links.factor) == set(DRIVERS) | set(GROUPS), "model links and the feature map disagree: re-run kedro run"
+G_links = nx.DiGraph()
+for r in links.to_dict("records"):
+    G_links.add_edge(r["factor"], r["kpi"], factor_type=r["factor_type"], mean_abs_shap=r["mean_abs_shap"], rank=r["rank"], direction=r["direction"] if isinstance(r["direction"], str) else None)
+floating = sorted(d for d in DRIVERS if not any(G_links.edges[d, k]["mean_abs_shap"] > 0 for k in G_links.successors(d)))
+assert not floating, f"drivers the model gives no weight for any KPI (floating): {floating}"
+used_components = {DRIVERS[d].get(p) for d in DRIVERS for p in ("numerator", "denominator", "weight")} | {KPIS[k]["rate_denominator"] for k in KPIS}
+assert set(COMPONENTS) <= used_components, f"components that feed no driver: {sorted(set(COMPONENTS) - used_components)}"
+
+# ---------- data windows (from the run that wrote the final layer) ----------
+DATA_START, DATA_END = (pd.Timestamp(d) for d in META["data_window"])
+DAYS = pd.date_range(DATA_START, DATA_END)
+SITE_START, SITE_END = (pd.Timestamp(d) for d in META["site_calls_window"])

@@ -1,0 +1,841 @@
+# Parameters for the nightly refresh (src/insights): raw -> intermediate -> model -> final, in flow order.
+# The chat service reads the metrics and model_features sections too; its own settings are in parameters_chat.yml.
+
+# ====================================================================================================
+# 1. raw and intermediate: data window, sources, KG table settings
+# ====================================================================================================
+# The data window: first and last day of data. The nightly refresh passes yesterday, e.g.
+#   kedro run --params "data_window.end=$(date -d yesterday +%F)"
+data_window:
+  start: "2025-01-01"
+  end: "2026-11-15"
+
+ingest:
+  socrata: "https://data.cityofnewyork.us/resource/{}"
+  page_size: 50000
+  datasets:
+    calls: erm2-nwe9
+    pluto: 64uk-42ks
+    restaurants: 43nn-pn8j
+    baskets: 8znf-7b2c
+    tonnage: ebb7-mvp5
+    permits: rbx6-tga4
+    districts: 5crt-au7u
+  history: {start: "2024-01-01", end: "2025-01-01"}  # 2024 daily counts, read only as model lag history
+  weather:
+    url: "https://archive-api.open-meteo.com/v1/archive"
+    latitude: 40.7812
+    longitude: -73.9665
+    daily: temperature_2m_max,precipitation_sum,snowfall_sum,wind_speed_10m_max
+    timezone: America/New_York
+
+kg_tables:
+  calendar_horizon_days: 7  # calendar days beyond the data window, for the forecast week
+  context_thresholds: {snow_cm: 2, heavy_rain_mm: 15, heat_c: 32}
+  data_breaks:
+    - {date: "2025-04-01", scope_type: City, place_id: NYC, kind: data, description: "311 Residential Disposal descriptors changed: 'Waste Not Separated' and 'Bin Not Used' added"}
+  site_calls_days: 28  # request-level calls published for the chat: the last N days of the window
+
+# ====================================================================================================
+# Places: boroughs, DSNY district codes, neighbourhood names
+# ====================================================================================================
+# Boroughs, DSNY district codes (an alias for each district) and community district neighbourhood names, shared by the KG tables and the features.
+places:
+  boroughs:
+    MN:
+      number: 1
+      name: Manhattan
+      board: MANHATTAN
+    BX:
+      number: 2
+      name: Bronx
+      board: BRONX
+    BK:
+      number: 3
+      name: Brooklyn
+      board: BROOKLYN
+    QN:
+      number: 4
+      name: Queens
+      board: QUEENS
+    SI:
+      number: 5
+      name: Staten Island
+      board: STATEN ISLAND
+  neighbourhoods:
+    '101': Financial District, Tribeca
+    '102': Greenwich Village, SoHo
+    '103': Lower East Side, Chinatown
+    '104': Chelsea, Clinton
+    '105': Midtown
+    '106': Stuyvesant Town, Turtle Bay
+    '107': Upper West Side
+    '108': Upper East Side
+    '109': Morningside Heights, Hamilton Heights
+    '110': Central Harlem
+    '111': East Harlem
+    '112': Washington Heights, Inwood
+    '201': Mott Haven, Melrose
+    '202': Hunts Point, Longwood
+    '203': Morrisania, Crotona
+    '204': Highbridge, Concourse
+    '205': Fordham, University Heights
+    '206': Belmont, East Tremont
+    '207': Kingsbridge Heights, Bedford
+    '208': Riverdale, Fieldston
+    '209': Parkchester, Soundview
+    '210': Throgs Neck, Co-op City
+    '211': Morris Park, Bronxdale
+    '212': Williamsbridge, Wakefield
+    '301': Williamsburg, Greenpoint
+    '302': Downtown Brooklyn, Fort Greene
+    '303': Bedford-Stuyvesant
+    '304': Bushwick
+    '305': East New York, Starrett City
+    '306': Park Slope, Carroll Gardens
+    '307': Sunset Park, Windsor Terrace
+    '308': Crown Heights, Prospect Heights
+    '309': South Crown Heights, Lefferts Gardens
+    '310': Bay Ridge, Dyker Heights
+    '311': Bensonhurst, Bath Beach
+    '312': Borough Park, Kensington
+    '313': Coney Island, Brighton Beach
+    '314': Flatbush, Midwood
+    '315': Sheepshead Bay, Gravesend
+    '316': Brownsville, Ocean Hill
+    '317': East Flatbush, Farragut
+    '318': Canarsie, Flatlands
+    '401': Astoria, Long Island City
+    '402': Sunnyside, Woodside
+    '403': Jackson Heights, North Corona
+    '404': Elmhurst, Corona
+    '405': Ridgewood, Maspeth
+    '406': Rego Park, Forest Hills
+    '407': Flushing, Whitestone
+    '408': Hillcrest, Fresh Meadows
+    '409': Kew Gardens, Woodhaven
+    '410': South Ozone Park, Howard Beach
+    '411': Bayside, Little Neck
+    '412': Jamaica, Hollis
+    '413': Queens Village, Rosedale
+    '414': Rockaway, Broad Channel
+    '501': St. George, Stapleton (North Shore)
+    '502': South Beach, Willowbrook (Mid-Island)
+    '503': Tottenville, Great Kills (South Shore)
+  dsny_district_codes:
+    '101': MN01
+    '102': MN02
+    '103': MN03
+    '104': MN04
+    '105': MN05
+    '106': MN06
+    '107': MN07
+    '108': MN08
+    '109': MN09
+    '110': MN10
+    '111': MN11
+    '112': MN12
+    '201': BX01
+    '202': BX02
+    '203': BX03
+    '204': BX04
+    '205': BX05
+    '206': BX06
+    '207': BX07
+    '208': BX08
+    '209': BX09
+    '210': BX10
+    '211': BX11
+    '212': BX12
+    '301': BKN01
+    '302': BKN02
+    '303': BKN03
+    '304': BKN04
+    '305': BKN05
+    '306': BKS06
+    '307': BKS07
+    '308': BKN08
+    '309': BKN09
+    '310': BKS10
+    '311': BKS11
+    '312': BKS12
+    '313': BKS13
+    '314': BKS14
+    '315': BKS15
+    '316': BKN16
+    '317': BKN17
+    '318': BKS18
+    '401': QW01
+    '402': QW02
+    '403': QW03
+    '404': QW04
+    '405': QW05
+    '406': QW06
+    '407': QE07
+    '408': QE08
+    '409': QW09
+    '410': QE10
+    '411': QE11
+    '412': QE12
+    '413': QE13
+    '414': QE14
+    '501': SI01
+    '502': SI02
+    '503': SI03
+
+# ====================================================================================================
+# Calendar rules: DSNY holidays and ASP suspension days
+# ====================================================================================================
+# DSNY no-collection holidays and ASP suspension days as rules, plus dated lunar and religious days (add each new year).
+calendar:
+  description: DSNY no-collection holidays and alternate side parking (ASP) suspension days. Fixed days are month-day; floating days are the nth weekday of a month (nth -1 is the last; after_day 1 means
+    the first such weekday after the 1st, as for Election Day); Easter-based days are offsets from Western Easter. Lunar and other religious days can't be written as rules, so they are listed by date and
+    need adding for each new year.
+  dsny_no_collection_holidays:
+    fixed:
+      01-01: New Year's Day
+      07-04: Independence Day
+      12-25: Christmas
+    nth_weekday:
+    - name: Memorial Day
+      month: 5
+      weekday: Mon
+      nth: -1
+    - name: Labor Day
+      month: 9
+      weekday: Mon
+      nth: 1
+    - name: Thanksgiving
+      month: 11
+      weekday: Thu
+      nth: 4
+  asp_suspension_days:
+    fixed:
+      01-01: New Year's Day
+      01-06: Three Kings' Day
+      02-12: Lincoln's Birthday
+      06-19: Juneteenth
+      07-04: Independence Day
+      08-15: Feast of the Assumption
+      11-01: All Saints' Day
+      11-11: Veterans Day
+      12-08: Immaculate Conception
+      12-25: Christmas
+    observed:
+    - 07-04
+    nth_weekday:
+    - name: Martin Luther King Jr. Day
+      month: 1
+      weekday: Mon
+      nth: 3
+    - name: Presidents' Day
+      month: 2
+      weekday: Mon
+      nth: 3
+    - name: Memorial Day
+      month: 5
+      weekday: Mon
+      nth: -1
+    - name: Labor Day
+      month: 9
+      weekday: Mon
+      nth: 1
+    - name: Columbus Day
+      month: 10
+      weekday: Mon
+      nth: 2
+    - name: Election Day
+      month: 11
+      weekday: Tue
+      nth: 1
+      after_day: 1
+    - name: Thanksgiving
+      month: 11
+      weekday: Thu
+      nth: 4
+    easter:
+    - name: Ash Wednesday
+      days_from_easter: -46
+    - name: Holy Thursday
+      days_from_easter: -3
+    - name: Good Friday
+      days_from_easter: -2
+    - name: Ascension
+      days_from_easter: 39
+    dated:
+      '2025-01-28': Lunar New Year's Eve
+      '2025-01-29': Lunar New Year
+      '2025-02-28': Losar
+      '2025-03-14': Purim
+      '2025-03-31': Eid al-Fitr
+      '2025-04-01': Eid al-Fitr
+      '2025-04-13': Passover
+      '2025-04-14': Passover
+      '2025-04-19': Passover (7th day)
+      '2025-04-20': Passover (8th day)
+      '2025-06-02': Shavuot
+      '2025-06-03': Shavuot
+      '2025-06-06': Eid al-Adha
+      '2025-06-07': Eid al-Adha
+      '2025-08-03': Tisha B'Av
+      '2025-09-23': Rosh Hashanah
+      '2025-09-24': Rosh Hashanah
+      '2025-10-02': Yom Kippur
+      '2025-10-07': Sukkot
+      '2025-10-08': Sukkot
+      '2025-10-14': Shemini Atzeret
+      '2025-10-15': Simchat Torah
+      '2025-10-20': Diwali
+      '2026-02-16': Lunar New Year's Eve
+      '2026-02-17': Lunar New Year
+      '2026-02-18': Losar
+      '2026-03-03': Purim
+      '2026-03-20': Eid al-Fitr
+      '2026-03-21': Eid al-Fitr
+      '2026-04-02': Passover
+      '2026-04-03': Passover
+      '2026-04-08': Passover (7th day)
+      '2026-04-09': Passover (8th day) / Orthodox Holy Thursday
+      '2026-04-10': Orthodox Good Friday
+      '2026-05-22': Shavuot
+      '2026-05-23': Shavuot
+      '2026-05-27': Eid al-Adha
+      '2026-05-28': Eid al-Adha
+      '2026-07-23': Tisha B'Av
+      '2026-09-12': Rosh Hashanah
+      '2026-09-13': Rosh Hashanah
+      '2026-09-21': Yom Kippur
+      '2026-09-26': Sukkot
+      '2026-09-27': Sukkot
+      '2026-10-03': Shemini Atzeret
+      '2026-10-04': Simchat Torah
+      '2026-11-08': Diwali
+  moving_days:
+    last_days_of_month: 2
+    first_days_of_month: 3
+
+# ====================================================================================================
+# Metrics: KPIs (tgt_ ids), drivers and components (also read by the chat service)
+# ====================================================================================================
+# KPIs (tgt_ ids), drivers and components: the KG's metrics. Read by the chat service and the refresh pipelines.
+metrics:
+  kpis:
+    tgt_dirty_condition:
+      name: Dirty condition
+      description: '311 Dirty Condition requests: trash or litter on a street or sidewalk'
+      complaint_types:
+      - Dirty Condition
+      descriptors: Trash 90%; dog waste, dirt or gravel, broken glass, syringes, car-accident debris
+      synonyms:
+      - dirty conditions
+      - dirty streets
+      - street trash
+      - litter on the street
+      - trash on sidewalk
+      guidance: Driven mostly by reporting propensity, heat and holidays; read changes with the weather and calendar first.
+      caveats: Complaints measure reporting as well as conditions.
+    tgt_illegal_dumping:
+      name: Illegal dumping
+      description: '311 Illegal Dumping requests: removal of dumped material, including chronic dumping sites'
+      complaint_types:
+      - Illegal Dumping
+      descriptors: Removal Request 89%, Chronic Dumping 11%
+      synonyms:
+      - dumping
+      - dumped furniture
+      - dumped mattress
+      - bulk dumping
+      - illegal dumping
+      guidance: Strongest in low-density outer-borough districts with visible disorder; rises around month boundaries and after holidays.
+      caveats: Chronic sites produce repeat reports.
+    tgt_missed_collection:
+      name: Missed collection
+      description: '311 Missed Collection requests: trash, recycling, compost or bulky items not picked up'
+      complaint_types:
+      - Missed Collection
+      descriptors: Trash 29%, Compost 27%, Recycling 27%, Bulky 17%
+      synonyms:
+      - missed pickup
+      - missed collection
+      - trash not picked up
+      - garbage not collected
+      guidance: Can only be filed from 8am the day after collection, and not for days DSNY suspends collection, so it collapses after holidays and snow and is lowest on Mondays.
+      caveats: Weekday pattern is the strongest of any KPI (Monday 0.44, Friday 1.34 of average).
+    tgt_residential_disposal:
+      name: Residential disposal
+      description: '311 Residential Disposal Complaint requests: set-out rule breaches by residential buildings'
+      complaint_types:
+      - Residential Disposal Complaint
+      descriptors: Not secure 33%, not separated 18%, set out too early or late 14%, left at another residence 11%, bin not used 11%
+      synonyms:
+      - set-out complaint
+      - bags out early
+      - bin not used
+      - waste not separated
+      - residential disposal
+      guidance: 'Rule start dates dominate: each new rule creates a new violation category that spikes and fades.'
+      caveats: 311 changed these descriptors in April 2025.
+    tgt_litter_basket:
+      name: Litter basket
+      description: '311 Litter Basket Complaint and Litter Basket Request: overflowing or misused baskets, new or replacement baskets'
+      complaint_types:
+      - Litter Basket Complaint
+      - Litter Basket Request
+      descriptors: Overflowing, misuse; new basket, replacement basket
+      synonyms:
+      - litter basket
+      - overflowing basket
+      - corner basket
+      - public trash can
+      guidance: Follows basket density, restaurants and shopping streets; rises on warm days.
+      caveats: Requests for new baskets are counted with complaints.
+    tgt_commercial_waste:
+      name: Commercial waste
+      description: '311 Dumpster Complaint and Commercial Disposal Complaint: business waste and dumpsters'
+      complaint_types:
+      - Dumpster Complaint
+      - Commercial Disposal Complaint
+      descriptors: Overflowing or blocking dumpster; business waste left out
+      synonyms:
+      - dumpster
+      - commercial waste
+      - business trash
+      - restaurant trash
+      guidance: Follows restaurant density; small counts, so compare over 28 days or more.
+      caveats: Volumes are small; single-week changes are noisy.
+  kpi_defaults:
+    measured_on: District
+    time_grain: day
+    rollup: sum
+    time_rollup: sum
+    polarity: lower_better
+    unit: calls
+    rate_denominator: residential_units
+  drivers:
+    small_bldg_unit_share:
+      name: Small-building share
+      explains: small buildings have no superintendent, so residents set bags out at the curb themselves
+      description: Share of residential units in buildings with 1-9 units (bags on the curb, no super)
+      measured_on: District
+      time_grain: static
+      rollup: ratio
+      numerator: small_bldg_units
+      denominator: residential_units
+      unit: share
+      lever: false
+      source: PLUTO
+      synonyms:
+      - small buildings
+      - houses
+      - low density housing
+      - 1-9 unit buildings
+    restaurants:
+      name: Restaurants
+      explains: restaurants put out food waste and bags that draw litter and rats
+      description: Restaurants per 1,000 residential units
+      measured_on: District
+      time_grain: static
+      rollup: ratio
+      numerator: restaurant_count
+      denominator: residential_units
+      scale: 1000
+      unit: per 1k units
+      lever: false
+      source: DOHMH restaurant inspections (43nn-pn8j)
+      synonyms:
+      - restaurants
+      - food businesses
+      - takeout
+    vacant_industrial_lot_share:
+      name: Vacant or industrial land
+      explains: vacant and industrial land attracts illegal dumping
+      description: Share of tax lots that are vacant or industrial
+      measured_on: District
+      time_grain: static
+      rollup: ratio
+      numerator: vacant_industrial_lots
+      denominator: lots
+      unit: share
+      lever: false
+      source: PLUTO
+      synonyms:
+      - vacant lots
+      - industrial
+      - unwatched frontage
+    litter_baskets:
+      name: Litter baskets
+      explains: more litter baskets means more baskets to overflow
+      description: DSNY litter baskets per square km
+      measured_on: District
+      time_grain: static
+      rollup: ratio
+      numerator: litter_basket_count
+      denominator: area_km2
+      unit: per km2
+      lever: true
+      source: DSNY Litter Basket Inventory (8znf-7b2c)
+      synonyms:
+      - baskets
+      - litter baskets
+      - trash cans
+      caveats: Baskets are placed where litter already is.
+    refuse_tons:
+      name: Refuse tonnage
+      explains: more household waste per home means more bags on the street
+      description: DSNY refuse tons collected in the district
+      measured_on: District
+      time_grain: month
+      rollup: sum
+      time_rollup: sum
+      unit: tons
+      lever: false
+      source: DSNY Monthly Tonnage (ebb7-mvp5)
+      synonyms:
+      - tonnage
+      - refuse
+      - waste generated
+    temp_max:
+      name: Temperature
+      explains: the weather changes how much people are outdoors and how much waste is left out
+      description: Daily high temperature in Central Park
+      measured_on: City
+      time_grain: day
+      rollup: mean
+      time_rollup: mean
+      unit: C
+      lever: false
+      source: Open-Meteo archive
+      synonyms:
+      - heat
+      - temperature
+      - hot weather
+    rain_mm:
+      name: Rainfall
+      explains: rain changes how bags hold up on the curb and how much people are outdoors
+      description: Daily rainfall in Central Park
+      measured_on: City
+      time_grain: day
+      rollup: sum
+      time_rollup: sum
+      unit: mm
+      lever: false
+      source: Open-Meteo archive
+      synonyms:
+      - rain
+      - storm
+      - wet weather
+    wind_max:
+      name: Wind
+      explains: wind scatters litter and loose bags
+      description: Daily maximum wind speed in Central Park
+      measured_on: City
+      time_grain: day
+      rollup: mean
+      time_rollup: mean
+      unit: km/h
+      lever: false
+      source: Open-Meteo archive
+      synonyms:
+      - wind
+      - windy
+    snowfall_cm:
+      name: Snowfall
+      explains: snow delays collection and buries bags at the curb
+      description: Daily snowfall in Central Park
+      measured_on: City
+      time_grain: day
+      rollup: sum
+      time_rollup: sum
+      unit: cm
+      lever: false
+      source: Open-Meteo archive
+      synonyms:
+      - snow
+      - snowstorm
+      - blizzard
+    moving_days:
+      name: Moving days
+      explains: move-outs at the turn of the month leave furniture and bags on the street
+      description: Days at a month boundary (last 2 and first 3 days of a month)
+      measured_on: City
+      time_grain: day
+      rollup: sum
+      time_rollup: sum
+      unit: days
+      lever: false
+      source: calendar rule
+      synonyms:
+      - moving
+      - move-out
+      - end of month
+      - lease turnover
+    collection_suspended:
+      name: DSNY holidays
+      explains: on DSNY holidays there is no collection and missed pickups can't be reported
+      description: DSNY no-collection holidays
+      measured_on: City
+      time_grain: day
+      rollup: max
+      time_rollup: sum
+      unit: days
+      lever: true
+      source: DSNY holiday notices
+      synonyms:
+      - holiday
+      - no collection
+      - suspension
+      - collection suspended
+    asp_suspended:
+      name: ASP suspension days
+      explains: when alternate side parking is suspended the streets aren't swept
+      description: Weekdays with alternate side parking suspended that are not DSNY holidays (no mechanical broom)
+      measured_on: City
+      time_grain: day
+      rollup: max
+      time_rollup: sum
+      unit: days
+      lever: true
+      source: DOT ASP calendars 2025, 2026
+      synonyms:
+      - alternate side parking
+      - ASP
+      - street sweeping suspended
+      - no street cleaning
+    construction_permits:
+      name: Construction permits
+      explains: construction and renovation produce debris that ends up dumped
+      description: DOB NOW building permits issued
+      measured_on: District
+      time_grain: day
+      rollup: sum
+      time_rollup: sum
+      unit: permits
+      lever: false
+      source: DOB NOW Approved Permits (rbx6-tga4)
+      synonyms:
+      - construction
+      - renovation
+      - permits
+  components:
+    residential_units:
+      name: Residential units
+      description: Residential units (PLUTO)
+      measured_on: District
+      time_grain: static
+      rollup: sum
+    small_bldg_units:
+      name: Units in small buildings
+      description: Residential units in buildings with 1-9 units
+      measured_on: District
+      time_grain: static
+      rollup: sum
+    restaurant_count:
+      name: Restaurant count
+      description: Restaurants (unique DOHMH camis)
+      measured_on: District
+      time_grain: static
+      rollup: sum
+    lots:
+      name: Tax lots
+      description: Tax lots
+      measured_on: District
+      time_grain: static
+      rollup: sum
+    vacant_industrial_lots:
+      name: Vacant or industrial lot count
+      description: Vacant or industrial lots
+      measured_on: District
+      time_grain: static
+      rollup: sum
+    litter_basket_count:
+      name: Litter basket count
+      description: DSNY litter baskets
+      measured_on: District
+      time_grain: static
+      rollup: sum
+    area_km2:
+      name: Land area
+      description: Land area in square km
+      measured_on: District
+      time_grain: static
+      rollup: sum
+
+# ====================================================================================================
+# Model features: the ft_ features behind each driver and group, and each factor's role (also read by the chat service)
+# ====================================================================================================
+# Model features (ft_) behind each driver and feature group, and each factor's role (driver, baseline, prior_trend, season); {kpi} expands to each KPI.
+model_features:
+  description: Model features (ft_) behind each KG driver and feature group. {kpi} expands to each of the six KPIs. Targets are tgt_<kpi>. Drivers whose metric is static are baselines; each group names
+    its role.
+  drivers:
+    snowfall_cm:
+    - ft_snowfall_last_week
+    rain_mm:
+    - ft_rain_last_week
+    temp_max:
+    - ft_temp_max_last_week
+    wind_max:
+    - ft_wind_max_last_week
+    collection_suspended:
+    - ft_holiday_days
+    asp_suspended:
+    - ft_asp_days
+    moving_days:
+    - ft_moving_days
+    small_bldg_unit_share:
+    - ft_small_bldg_unit_share
+    restaurants:
+    - ft_restaurants_per_1k_units
+    litter_baskets:
+    - ft_litter_baskets_per_km2
+    vacant_industrial_lot_share:
+    - ft_vacant_industrial_lot_share
+    refuse_tons:
+    - ft_refuse_tons_per_unit
+    construction_permits:
+    - ft_permits_4w
+  groups:
+    prior_trends:
+      name: Typical volume of sanitation issues
+      role: prior_trend
+      description: 'Prior trends: each call type''s counts last week, over the previous 4 and 13 weeks and in the same weeks a year earlier, and the share of recent calls at repeat locations'
+      features:
+      - ft_{kpi}_repeat_share_4w
+      - ft_{kpi}_last_week
+      - ft_{kpi}_mean_4w
+      - ft_{kpi}_mean_13w
+      - ft_{kpi}_year_ago_3w
+    season:
+      name: Time of year
+      explains: the time of year changes outdoor activity and waste
+      role: season
+      description: Month and week of the year
+      features:
+      - ft_month
+      - ft_week_of_year
+    district_size:
+      name: District size and residential density
+      explains: larger, denser districts generate more waste and more reports
+      role: baseline
+      description: Residential units (log) and residential units per square km
+      features:
+      - ft_log_residential_units
+      - ft_units_per_km2
+  feature_definitions:
+    ft_snowfall_last_week: Snowfall at Central Park in the previous week (cm)
+    ft_rain_last_week: Rainfall at Central Park in the previous week (mm)
+    ft_temp_max_last_week: Mean daily high at Central Park in the previous week (C)
+    ft_wind_max_last_week: Mean daily maximum wind at Central Park in the previous week (km/h)
+    ft_holiday_days: DSNY no-collection holidays in the target week
+    ft_asp_days: Weekdays with alternate side parking suspended (not DSNY holidays) in the target week
+    ft_moving_days: Days in the target week on the last 2 or first 3 days of a month
+    ft_small_bldg_unit_share: Share of residential units in 1-9 unit buildings
+    ft_restaurants_per_1k_units: Restaurants per 1,000 residential units
+    ft_litter_baskets_per_km2: DSNY litter baskets per square km
+    ft_vacant_industrial_lot_share: Share of tax lots vacant or industrial
+    ft_refuse_tons_per_unit: Refuse tons per residential unit in the last published month (about six weeks earlier)
+    ft_permits_4w: DOB NOW permits issued in the previous 4 weeks (log)
+    ft_{kpi}_repeat_share_4w: Share of the call type's calls in the previous 4 weeks at a location with a same-type call in the 28 days before
+    ft_{kpi}_last_week: The call type's count last week (log)
+    ft_{kpi}_mean_4w: Mean weekly count of the call type over the previous 4 weeks (log)
+    ft_{kpi}_mean_13w: Mean weekly count of the call type over the previous 13 weeks (log)
+    ft_{kpi}_year_ago_3w: Mean weekly count of the call type in the same 3 weeks a year earlier (log)
+    ft_month: Month of the target week
+    ft_week_of_year: ISO week of the year of the target week
+    ft_log_residential_units: Residential units in the district (log)
+    ft_units_per_km2: Residential units per square km
+  roles:
+    driver: Changes over time and raises or lowers calls in a period (weather, collection calendar, tonnage, permits)
+    baseline: 'A typical condition of the district (size and residential density, building mix, restaurants, vacant or industrial land, baskets): why its level is higher or lower than elsewhere, not something that changes between periods'
+    prior_trend: The district's typical volume of sanitation issues
+    season: Time of year
+
+# ====================================================================================================
+# 2-3. features and model: spine settings, XGBoost, validation
+# ====================================================================================================
+features:
+  history_start: "2024-01-01"
+  first_week: "2025-02-03"
+  tonnage_publication_lag_days: 45
+
+xgb:
+  n_estimators: 400
+  max_depth: 4
+  learning_rate: 0.05
+  subsample: 0.8
+  colsample_bytree: 0.8
+  min_child_weight: 3
+  tree_method: hist
+  multi_strategy: one_output_per_tree
+  n_jobs: 8
+  random_state: 0
+
+validation:
+  seed: 0
+  random_folds: 5
+  temporal_weeks: 40
+  temporal_blocks: 8
+  district_folds: 5
+  schemes:
+    random: 5 random folds of district-weeks
+    temporal: 8 rolling 5-week blocks over the last 40 weeks, trained on all earlier weeks
+    district: 5 folds of whole districts held out
+
+
+# ====================================================================================================
+# 4. final: business rules deciding which driver contributions are surfaced to the chat
+# ====================================================================================================
+# A driver's contribution (district x period x KPI) is surfaced only if it is (1) contributing: its push is at least
+# min_effect_pct, and (2) logical to raise: it passes its rule below. Drivers without a rule need only (1).
+# Thresholds come from notebooks/driver_rules.ipynb (weekly values and SHAP, 2025-02-03 to 2026-11-09).
+# Rule kinds: present (the driver's value is above 0 in the period) and unusual (its value is at or below `low`
+# or at or above `high`, the 20th and 80th percentiles of weekly values).
+# matches_level (typical conditions): a push up only if the district's value is at or above the median district's, and a
+# push down only if at or below it, so a district is never said to have a high level because of something it has little of.
+driver_rules:
+  min_effect_pct: 1.0  # about the median absolute push of all driver contributions (0.83%): the smaller half is noise
+  rules:
+    moving_days:
+      when: present
+      why: With no moving days in a week the push is the absence of moving days (illegal dumping -1.6% on average), not a reason to raise them
+    collection_suspended:
+      when: present
+      why: Weeks without a DSNY holiday push missed collection up about 4.4%; only a week with a holiday explains anything (-32%)
+    asp_suspended:
+      when: present
+      why: Weeks without ASP suspension push missed collection up about 5.4%; only weeks with suspension days are a reason
+    snowfall_cm:
+      when: present
+      why: Snow-free weeks (76% of weeks) push missed collection up about 6.8%; only weeks with snow are a reason
+    rain_mm:
+      when: unusual
+      low: 5.38
+      high: 41.42
+      why: Pushes concentrate in dry weeks (dirty condition +2.5%) and wet weeks (residential disposal +8.6%); the middle 60% is small and mixed
+    temp_max:
+      when: unusual
+      low: 8.43
+      high: 27.54
+      why: Cold weeks push dirty condition up about 6.5% and hot weeks commercial waste about 3.5%; typical weeks are mixed
+    wind_max:
+      when: unusual
+      low: 13.28
+      high: 18.39
+      why: Pushes are small and mixed in typical weeks; only calm or windy weeks are a reason
+    construction_permits:
+      when: unusual
+      low: 4.69  # log1p of permits in the previous 4 weeks: about 108
+      high: 5.76  # about 315
+      why: Commercial waste rises steadily with permits (top fifth +7.8%, bottom fifth -3.8%); typical activity is not a reason
+    small_bldg_unit_share:
+      when: matches_level
+      why: 7% of pushes of 1% or more point against the district's own share (a push up with a below-median share)
+    restaurants:
+      when: matches_level
+      why: 32% of pushes of 1% or more point against the district's own restaurant density
+    vacant_industrial_lot_share:
+      when: matches_level
+      why: 70% of pushes of 1% or more point against the district's own share of vacant or industrial land
+    litter_baskets:
+      when: matches_level
+      why: 45% of pushes of 1% or more point against the district's own basket density

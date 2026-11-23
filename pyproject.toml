@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trash"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "kedro>=1.8",
+    "kedro-datasets>=10.0",
+    "pandas",
+    "pyarrow",
+    "geopandas",
+    "networkx",
+    "xgboost",
+    "scikit-learn",
+    "shap",
+    "matplotlib",
+    "python-dateutil",
+    "anthropic",
+    "pyyaml",
+]
+
+[tool.kedro]
+package_name = "insights"
+project_name = "trash"
+kedro_init_version = "1.8.0"
+source_dir = "src"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+chat = ["skills/*.md"]
