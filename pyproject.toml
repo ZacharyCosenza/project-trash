@@ -20,6 +20,9 @@ dependencies = [
     "python-dateutil",
     "anthropic",
     "pyyaml",
+    "fastapi",
+    "uvicorn",
+    "s3fs",
 ]
 
 [tool.kedro]

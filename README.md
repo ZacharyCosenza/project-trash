@@ -270,6 +270,8 @@ It loads the final layer through the same catalog as kedro ([src/chat/conf.py](s
 .venv/bin/python -m chat.run --only 4 7                                # selected questions
 ```
 
+The chat page ([src/chat/web/](src/chat/web/)) streams answers in the browser behind a PIN, logs each turn to `logs/chat/<date>/` and has a Reset button. Run it with `.venv/bin/python -m chat.web` (http://127.0.0.1:8080, or set `PORT`).
+
 The agent runs `claude-sonnet-5-5` and the grader `claude-opus-5-5`. The key is read from `ANTHROPIC_KEY` or the keys file named in `parameters_chat.yml`.
 
 ### Tools
@@ -309,9 +311,15 @@ The agent runs `claude-sonnet-5-5` and the grader `claude-opus-5-5`. The key is 
 | Path | Holds |
 |---|---|
 | `src/insights/` | The kedro package: `pipeline_registry.py` (the flow), `pipelines/raw`, `pipelines/intermediate` (`aggregates.py`, `features.py`), `pipelines/model`, `pipelines/final` |
-| `src/chat/` | `conf.py` (conf and catalog), `graph.py` (place tree, metrics, model links, load checks), `store.py` (values by place and window), `analysis.py` (comparisons, peers, rankings), `model_view.py` (forecasts and SHAP attribution from the insights table), `names.py` (internal and display names), `tools.py`, `agent.py`, `grader.py`, `tracing.py`, `run.py`, `skills/` |
+| `src/chat/` | `conf.py` (conf and catalog), `graph.py` (place tree, metrics, model links, load checks), `store.py` (values by place and window), `analysis.py` (comparisons, peers, rankings), `model_view.py` (forecasts and SHAP attribution from the insights table), `names.py` (internal and display names), `tools.py`, `agent.py`, `grader.py`, `tracing.py`, `run.py`, `skills/`, `web/` (the chat page) |
 | `conf/base/` | Configuration for both services (§2) |
+| `conf/fly/` | Fly overrides: every layer and the logs in the Tigris bucket |
+| `Dockerfile`, `fly.toml`, `scripts/nightly.sh` | The image, the chat app and the nightly refresh (§9) |
 | `data/` | `01_raw`, `02_intermediate`, `03_model`, `04_final` |
 | `notebooks/` | `ml_model.ipynb` (features, validation, driver links and SHAP beeswarms) and `driver_rules.ipynb` (the analysis behind the driver business rules), read from the model and final layers |
-| `eval/` | `experiments.yaml`: 15 questions with expected behaviour |
+| `eval/` | `experiments.yaml`: 17 questions with expected behaviour |
 | `logs/` | One JSON log, and an optional trace, per eval or chat run |
+
+## 9. Deploy
+
+The chat page runs on Fly.io as `trash-chat` and the nightly refresh as a scheduled machine on `trash-refresh`. Both use one image and keep every layer in a Tigris bucket. Each refresh overwrites every layer, then restarts the chat so it loads the new data. Setup, secrets, operations and costs are in [docs/DEPLOY.md](docs/DEPLOY.md).

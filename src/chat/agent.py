@@ -3,6 +3,7 @@ import inspect
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import anthropic
@@ -43,7 +44,6 @@ def load_key():
 
 
 client = anthropic.Anthropic(api_key=load_key())
-TRACE = []
 TRACER.terminal_limit = SETTINGS["logs"]["terminal_tool_chars"]
 
 
@@ -51,23 +51,29 @@ def visible_name(f):
     return f.__name__.removeprefix("tool_")
 
 
-def traced(f):
+def traced(f, trace):
     defaults = {name: p.default for name, p in inspect.signature(f).parameters.items()}
 
     @functools.wraps(f)
     def wrapper(*args, **kwargs):
+        started = time.perf_counter()
         try:
             result = f(*args, **kwargs)
         except Exception as e:  # a tool bug must reach the log, not end the run
             result = json.dumps({"error": f"tool failed: {type(e).__name__}: {e}"})
-        TRACE.append({"tool": visible_name(f), "input": kwargs or list(args), "output": result})
+        trace.append({"tool": visible_name(f), "input": kwargs or list(args), "output": result, "ms": round((time.perf_counter() - started) * 1000)})
         if TRACER.enabled:
             TRACER.tool(visible_name(f), {k: v for k, v in kwargs.items() if k not in defaults or defaults[k] != v}, result)
         return result
     return wrapper
 
 
-tools = [beta_tool(traced(f), name=visible_name(f)) for f in TOOLS]
+def make_tools(trace):
+    """The agent's tools, each recording its calls into this question's own trace, so questions can run at once."""
+    return [beta_tool(traced(f, trace), name=visible_name(f)) for f in TOOLS]
+
+
+tools = make_tools([])
 REPAIR_SYSTEM = "You edit a draft answer so it follows the house style exactly. Reply with the edited answer only."
 STYLE = f"""House style:
 - At most {MAX_SENTENCES} sentences in one paragraph, no bullets, no quotation marks: what is happening (with its measure and the comparison the question asks for), then why.
@@ -98,17 +104,29 @@ def render_history(history):
     return "\n".join(f"{'User' if m['role'] == 'user' else 'Agent'}: {m['content']}" for m in history)
 
 
-def fit_format(question, draft, trace):
+TOOL_STATUS = {
+    "load_skill": "Choosing an approach", "find_entities": "Finding the place", "locate_address": "Finding the address",
+    "get_entity": "Looking up the place", "find_metrics": "Matching the question", "describe_metric": "Reading definitions",
+    "describe_schema": "Reading definitions", "compare_kpi": "Comparing periods", "rank_entities_by_change": "Ranking places",
+    "get_metric_series": "Reading the trend", "diagnose_entity": "Working out the drivers", "list_drivers": "Checking the drivers",
+    "get_forecast": "Looking at next week", "list_requests": "Reading requests", "list_context_events": "Checking holidays and weather",
+}
+
+
+def _edit_prompt(question, draft, trace):
     results = "\n".join(f"{t['tool']}({json.dumps(t['input'])}) -> {t['output'][:FORMAT['repair_max_tool_chars']]}" for t in trace if t["tool"] != "load_skill")
+    return [{"role": "user", "content": (
+        f"Question: {question}\n\nTool results:\n{results}\n\nDraft answer:\n{draft}\n\n"
+        f"{STYLE}\n\nEdit the draft to follow the house style, keeping only what answers the question, with percentages in plain words.")}]
+
+
+def fit_format(question, draft, trace):
     tin = tout = 0
     answer = draft
     for _ in range(FORMAT["repair_attempts"]):
         response = client.messages.create(
             model=MODEL, max_tokens=FORMAT["repair_max_tokens"], system=REPAIR_SYSTEM,
-            output_config={"effort": "low"},
-            messages=[{"role": "user", "content": (
-                f"Question: {question}\n\nTool results:\n{results}\n\nDraft answer:\n{answer}\n\n"
-                f"{STYLE}\n\nEdit the draft to follow the house style, keeping only what answers the question, with percentages in plain words.")}],
+            output_config={"effort": "low"}, messages=_edit_prompt(question, answer, trace),
         )
         tin += response.usage.input_tokens
         tout += response.usage.output_tokens
@@ -118,9 +136,11 @@ def fit_format(question, draft, trace):
     return answer, tin, tout
 
 
-def ask(question, history=None, verbose=True):
-    """Answer one question. history is earlier turns as [{"role", "content"}] text messages."""
-    TRACE.clear()
+def ask_stream(question, history=None):
+    """Answer one question as a stream of events: {"type": "status"} while the agent calls tools, {"type": "text", "delta"} as the
+    style-edited answer streams, {"type": "replace", "text"} if a final format repair changed it, then {"type": "done", "result"}.
+    history is earlier turns as [{"role", "content"}] text messages. Each call has its own tool trace, so several can run at once."""
+    trace = []
     if TRACER.enabled:
         TRACER.emit(f"\n##### {question}")
     runner = client.beta.messages.tool_runner(
@@ -130,7 +150,7 @@ def ask(question, history=None, verbose=True):
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
         system=SYSTEM,
-        tools=tools,
+        tools=make_tools(trace),
         messages=[*(history or []), {"role": "user", "content": question}],
     )
     last, tin, tout, calls = None, 0, 0, []
@@ -141,19 +161,38 @@ def ask(question, history=None, verbose=True):
         for block in message.content:
             if block.type == "tool_use":
                 calls.append((block.name, block.input))
-                if verbose and not TRACER.enabled:
-                    print(f"  tool: {block.name}({json.dumps(block.input)})")
-    if last.stop_reason == "refusal":
-        answer = "(no answer)"
+                yield {"type": "status", "text": TOOL_STATUS.get(block.name, "Working")}
+    draft = None if last.stop_reason == "refusal" else ("\n".join(b.text for b in last.content if b.type == "text").strip() or None)
+    answer = "(no answer)"
+    if draft:
+        parts = []
+        with client.messages.stream(model=MODEL, max_tokens=FORMAT["repair_max_tokens"], system=REPAIR_SYSTEM,
+                                    output_config={"effort": "low"}, messages=_edit_prompt(question, draft, trace)) as stream:
+            for text in stream.text_stream:
+                parts.append(text)
+                yield {"type": "text", "delta": text}
+            final = stream.get_final_message()
+        tin, tout = tin + final.usage.input_tokens, tout + final.usage.output_tokens
+        answer = "".join(parts).strip() or draft
+        if not format_check(answer)["format_ok"]:
+            answer, rin, rout = fit_format(question, answer, trace)
+            tin, tout = tin + rin, tout + rout
+            yield {"type": "replace", "text": answer}
     else:
-        answer = "\n".join(b.text for b in last.content if b.type == "text").strip() or "(no answer)"
-    trace = list(TRACE)
-    draft = None
-    if answer != "(no answer)":
-        draft = answer
-        answer, rin, rout = fit_format(question, draft, trace)
-        tin, tout = tin + rin, tout + rout
+        yield {"type": "text", "delta": answer}
     cost = (tin * PRICE_IN + tout * PRICE_OUT) / 1e6
+    yield {"type": "done", "result": {"answer": answer, "draft_answer": draft, "calls": calls, "cost": cost, "tokens": {"in": tin, "out": tout},
+                                      "trace": trace, "stop_reason": last.stop_reason}}
+
+
+def ask(question, history=None, verbose=True):
+    """Answer one question (the CLI and the eval): runs ask_stream and returns its result."""
+    result = None
+    for event in ask_stream(question, history):
+        if event["type"] == "status" and verbose and not TRACER.enabled:
+            print(f"  {event['text']}...")
+        elif event["type"] == "done":
+            result = event["result"]
     if verbose:
-        print(f"\n{answer}\n\n[{len(calls)} tool calls, {tin} in / {tout} out tokens, ${cost:.3f}{', edited for style' if draft else ''}]")
-    return {"answer": answer, "draft_answer": draft, "calls": calls, "cost": cost, "tokens": {"in": tin, "out": tout}, "trace": trace, "stop_reason": last.stop_reason}
+        print(f"\n{result['answer']}\n\n[{len(result['calls'])} tool calls, {result['tokens']['in']} in / {result['tokens']['out']} out tokens, ${result['cost']:.3f}, edited for style]")
+    return result

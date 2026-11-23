@@ -31,3 +31,12 @@ chat:
     peer_level_parent:
       District: Borough
       Borough: City
+  web:
+    port: 8080
+    idle_shutdown_seconds: 600  # on Fly, the app stops itself after this long with no request or open page; the next visit starts it again
+    check_seconds: 30
+    history_turns: 6  # earlier question-and-answer pairs sent with each new question
+    max_question_chars: 1000
+    cookie_days: 30
+    pin_max_attempts: 3
+    pin_lockout_hours: 24

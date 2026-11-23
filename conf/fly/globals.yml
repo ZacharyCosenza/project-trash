@@ -1,0 +1,7 @@
+# Fly.io: every layer lives in the Tigris bucket (BUCKET_NAME and the AWS_* credentials are set by `fly storage create`).
+paths:
+  raw: s3://${env:BUCKET_NAME}/01_raw
+  intermediate: s3://${env:BUCKET_NAME}/02_intermediate
+  model: s3://${env:BUCKET_NAME}/03_model
+  final: s3://${env:BUCKET_NAME}/04_final
+  logs: s3://${env:BUCKET_NAME}/logs

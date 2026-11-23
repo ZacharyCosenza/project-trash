@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NYC Trash Insights</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header>
+    <h1>NYC Trash Insights<small>311 sanitation calls by district</small></h1>
+    <button class="reset" id="reset" type="button">Reset</button>
+  </header>
+  <main id="messages" aria-live="polite">
+    <div class="empty" id="empty">
+      Ask about <strong>dirty conditions, illegal dumping, missed collection</strong> and other trash calls.<br>
+      For example: <em>What is the worst district for illegal dumping in the Bronx?</em>
+    </div>
+  </main>
+  <footer>
+    <form class="ask" id="ask">
+      <textarea id="question" rows="1" placeholder="Ask a question" aria-label="Question" maxlength="1000"></textarea>
+      <button type="submit" id="send">Send</button>
+    </form>
+  </footer>
+  <script src="/static/chat.js"></script>
+</body>
+</html>
