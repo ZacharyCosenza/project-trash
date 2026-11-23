@@ -29,7 +29,7 @@ sets:
     - q: Why did dirty condition calls fall so sharply in the week starting February 22, 2026?
       skills:
       - explain-drivers
-      expect: 'Citywide dirty condition calls fell about 64% against the week before (825 against 2,305), mainly because of the weather: temperature (a mean high of about 4 °C against 1 °C the week before, about -30%; does not call it colder) and snowfall (about 10 cm the week before against 0.6, about -25%), with no ASP suspension days (about -13%) and rain (about -10%). May add that the week before was unusually high. Short and plain: no quotation marks, never mentions a model, predictions or a typical volume, and explains only with what pushes in the direction asked about.'
+      expect: 'Citywide dirty condition calls fell about 64% against the week before (825 against 2,305), mainly because of the weather: temperature (a mean high of about 4 °C against 1 °C the week before, about -30%; does not call it colder) and snowfall (about 10 cm the week before against 0.6, about -25%), with rain (about -10%). May add that the week before was unusually high. Short and plain: no quotation marks, never mentions a model, predictions or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: Why is illegal dumping so high in East New York compared with other Brooklyn districts?
       skills:
       - explain-drivers

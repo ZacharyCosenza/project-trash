@@ -227,13 +227,13 @@ Prior counts dominate every call type's forecast. Among the factors the chat sho
 
 | Driver | Rule | Why |
 |---|---|---|
-| Moving days, DSNY holidays, ASP suspension days, Snowfall | present in the period | Absence pushes too (no snow: missed collection +6.8%), and absence isn't a reason |
+| Moving days, DSNY holidays, ASP suspension days, Snowfall | present in the period, and pushing its logical way: moving days and ASP days only up, DSNY holidays only down, light snow (up to 3 cm) up and heavy snow down | Absence pushes too (no snow: missed collection +6.8%), and absence isn't a reason. Against-direction pushes don't make sense: ASP days lowering missed collection (-8%) runs against actual calls (+16 points) |
 | Rainfall, Temperature, Wind | unusual: at or below the 20th or at or above the 80th percentile of weekly values | Effects concentrate in dry or wet, cold or hot, calm or windy weeks |
 | Construction permits | unusual: bottom or top fifth of 4-week permits (about 108 or 315) | Commercial waste rises steadily with permits |
 | Small-building share, restaurants, vacant or industrial land, litter baskets | matches the district's level: a push up only if the district has at least the median district's amount, a push down only if at most | Up to 70% of their pushes pointed against the district's own value (vacant land), which would say a district is high because of something it has little of |
 | Refuse tonnage, district size and density | contributing only | No clear pattern across their range |
 
-The rules, thresholds and their evidence are in `parameters_insights.yml` (driver_rules), and the analysis behind them is `notebooks/driver_rules.ipynb`. The time of year is always kept. The chat counts a driver only where it is surfaced. For a borough or the city, it uses only the districts where the driver passed. For a change between periods, the driver must pass in either period.
+The rules, thresholds and their evidence are in `parameters_insights.yml` (driver_rules), and the analysis behind them is `notebooks/driver_rules.ipynb`. The time of year is always kept. The chat counts a driver only where it is surfaced. For a borough or the city, it uses only the districts where the driver passed. For a change between periods, the driver must pass in either period; a driver with a direction must be present in the current period and the change must go its way (so the rebound after a holiday is not credited to the holiday).
 
 **How the chat answers.** Short and plain: what is happening, with its measure and comparison, then why. For example:
 

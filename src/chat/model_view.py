@@ -23,6 +23,13 @@ BASELINE = [f for f, r in ROLE.items() if r == "baseline"]
 KIND = {"driver": "condition in the period", "baseline": "typical condition of the district", "season": "time of year"}
 EXPLAINS = {**{d: spec.get("explains", "") for d, spec in DRIVERS.items()}, **{g: spec.get("explains", "") for g, spec in PARAMS["model_features"]["groups"].items()}}
 MIN_PCT = PARAMS["driver_rules"]["min_effect_pct"]
+DIRECTION = {f: r["direction"] for f, r in PARAMS["driver_rules"]["rules"].items() if r.get("direction") is not None}
+
+
+def _goes_up(factor, value):
+    """The way a directional driver may push: fixed, or by its value (snow: light raises, heavy lowers)."""
+    d = DIRECTION[factor]
+    return (value is not None and value <= d["up_until"]) if isinstance(d, dict) else d == "up"
 READ = ("raising: what pushes calls up in this place and period; lowering: what pushes them down, most important first. effect_pct (for conditions in the period) is the size of the push against the typical level "
         "across districts and weeks; value against typical_district_value (the median district) shows the condition; explains says why it matters. Explain only with the list that matches the "
         "question: raising for high, worst, most or rising; lowering for low, best, least or falling. A typical condition of the district is why its level differs "
@@ -128,11 +135,22 @@ def _split(items, top=None):
 
 def change_rows(kpi, districts, now, before, top=None):
     """What raised and what lowered calls between two periods ((grain, period_end) each): drivers surfaced in either period, and the time of year.
+    A driver with a logical direction (moving days, holidays, ASP days, snow) counts only when it is surfaced now and the change goes its way.
     Typical conditions of the district don't change, so they are left out."""
     s_now, s_then = _factor_shap(now[0], kpi, districts, now[1], also=before), _factor_shap(before[0], kpi, districts, before[1], also=now)
+    s_present = _factor_shap(now[0], kpi, districts, now[1])
     if s_now is None or s_then is None:
         return {"raising": [], "lowering": []}
-    items = [_item(f, s_now[f] - s_then[f], kpi, districts, now, before) for f in CHANGING if _material(f, s_now[f] - s_then[f])]
+    items = []
+    for f in CHANGING:
+        delta = s_now[f] - s_then[f]
+        if not _material(f, delta):
+            continue
+        if f in DIRECTION:
+            value = _driver_value(f, now[0], kpi, districts, now[1])
+            if s_present[f] == 0 or (delta > 0) != _goes_up(f, value):
+                continue
+        items.append(_item(f, delta, kpi, districts, now, before))
     return _split(items, top)
 
 

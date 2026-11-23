@@ -790,6 +790,7 @@ validation:
 # Thresholds come from notebooks/driver_rules.ipynb (weekly values and SHAP, 2025-02-03 to 2026-11-09).
 # Rule kinds: present (the driver's value is above 0 in the period) and unusual (its value is at or below `low`
 # or at or above `high`, the 20th and 80th percentiles of weekly values).
+# direction (optional): the only way the driver may push to be surfaced: up, down, or by its value ({up_until: x, down_above: x}).
 # matches_level (typical conditions): a push up only if the district's value is at or above the median district's, and a
 # push down only if at or below it, so a district is never said to have a high level because of something it has little of.
 driver_rules:
@@ -797,15 +798,19 @@ driver_rules:
   rules:
     moving_days:
       when: present
+      direction: up  # raises illegal dumping (+2.8%), disposal (+1.9%) and dirty condition (+1.0%); its small drops (missed collection -0.3%) are not logical
       why: With no moving days in a week the push is the absence of moving days (illegal dumping -1.6% on average), not a reason to raise them
     collection_suspended:
       when: present
+      direction: down  # missed collection -32% (misses can't be filed for suspended days); actual calls agree (76 points lower)
       why: Weeks without a DSNY holiday push missed collection up about 4.4%; only a week with a holiday explains anything (-32%)
     asp_suspended:
       when: present
+      direction: up  # no sweeping raises dirty condition (+1.2%) and disposal (+2.2%); its missed-collection drop (-8%) runs against actual calls (+16 points)
       why: Weeks without ASP suspension push missed collection up about 5.4%; only weeks with suspension days are a reason
     snowfall_cm:
       when: present
+      direction: {up_until: 3.0, down_above: 3.0}  # light snow delays pickups (missed collection +25%); heavy snow suspends collection and reporting (-55%)
       why: Snow-free weeks (76% of weeks) push missed collection up about 6.8%; only weeks with snow are a reason
     rain_mm:
       when: unusual

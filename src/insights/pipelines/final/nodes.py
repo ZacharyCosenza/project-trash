@@ -153,6 +153,15 @@ def apply_driver_rules(insights, feature_map, driver_rules):
             reason[m] = np.where(v <= rule["low"], "unusually low", np.where(v >= rule["high"], "unusually high", "typical value"))
         else:
             raise ValueError(f"unknown rule kind {rule['when']} for {factor}")
+        direction = rule.get("direction")
+        if direction is not None:
+            if isinstance(direction, dict):
+                up = v <= direction["up_until"]
+            else:
+                up = pd.Series(direction == "up", index=v.index)
+            right_way = np.where(up, f.shap[m] > 0, f.shap[m] < 0)
+            reason[m] = np.where(ok & ~right_way, "pushes against its logical direction", reason[m])
+            ok = ok & right_way
         passes[m] = ok
     context = f.role.isin(["prior_trend", "season"])
     f["surfaced"] = context | (contributing & passes)

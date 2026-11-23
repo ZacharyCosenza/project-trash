@@ -78,6 +78,7 @@ STYLE = f"""House style:
 - A district's typical conditions (size and residential density, building mix, restaurants, vacant or industrial land, litter baskets) are why its level is higher or lower: say it is due to them, with their values; never say they add, raise, contribute or account for an amount.
 - What drives a KPI in general: for each factor, say whether more of it means more or fewer calls.
 - Never mention a model, predictions, attribution or a typical volume; never write snake_case ids.
+- Describe how a condition changed only as the tool's value_change says (a higher mean high is warmer, never colder).
 - Keep each number exactly as the tool results give it (changes as percentages); add no facts, reasons or day-level details that the draft or tool results don't state.
 - Keep every fact in the draft that answers the question (places, counts, sizes, directions, dates, what happened next); change or remove only what this style forbids."""
 
