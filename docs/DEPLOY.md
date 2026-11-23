@@ -153,34 +153,31 @@ Before that, a `warning: chat reload failed` line is expected the first time, be
 ### 6. Deploy the chat
 This also applies the eight staged secrets:
 ```bash
-fly deploy --app trash-chat
+fly deploy --app trash-chat --ha=false
 fly secrets list --app trash-chat
+fly machine list --app trash-chat
 ```
-The second command should now show every secret as `Deployed`. Then open https://trash-chat.fly.dev, enter the PIN and ask a question.
+- **`--ha=false`** keeps the chat to one machine; by default the first deploy creates two. Conversations and PIN attempt counts live in the machine's memory, so with two machines a visitor bouncing between them would lose earlier turns, and the 3-attempt limit would become 6. Later deploys keep the machine count.
+- **`fly secrets list`** should now show every secret as `Deployed`.
+- **`fly machine list`** should show one machine. If it shows two, run `fly scale count 1 --app trash-chat`.
+
+Then open https://trash-chat.fly.dev, enter the PIN and ask a question.
 
 ### 7. Schedule the nightly run
 ```bash
-fly machine run registry.fly.io/trash-refresh:latest --app trash-refresh --region ewr \
-  --vm-size performance-2x --vm-memory 4096 --schedule daily -- sh scripts/nightly.sh
+sh scripts/deploy_refresh.sh
 ```
-Fly picks the time of day. To run it now:
-```bash
-fly machine list --app trash-refresh
-fly machine start <id> --app trash-refresh
-```
+This builds the image and creates one scheduled machine on `trash-refresh`, named `nightly`, that runs `scripts/nightly.sh` daily. Fly picks the time of day. Don't create scheduled machines by hand: each one runs the full refresh every night. `fly machine list --app trash-refresh` should show only `nightly`.
 
 ## After a code change
 
-**Chat:**
 ```bash
-fly deploy --app trash-chat
+fly deploy --app trash-chat --ha=false # chat
+sh scripts/deploy_refresh.sh # refresh: rebuild the image and move the nightly machine onto it
+sh scripts/deploy_refresh.sh --run # same, and start a refresh now
 ```
 
-**Refresh:** rebuild the image and point the scheduled machine at it.
-```bash
-fly deploy --build-only --push --app trash-refresh --image-label latest
-fly machine update <id> --app trash-refresh --image registry.fly.io/trash-refresh:latest
-```
+Here the scheduled machine runs our own image. That differs from project-recommendation, whose cron machine runs a fixed public curl image. So after a pipeline change, the machine has to be moved onto the new image, and `deploy_refresh.sh` does that: it finds the `nightly` machine by name and updates it without starting a run. It also retries for a couple of minutes if the just-pushed image hasn't reached every registry region yet (`MANIFEST_UNKNOWN`).
 
 ## Operations
 
@@ -189,7 +186,8 @@ fly machine update <id> --app trash-refresh --image registry.fly.io/trash-refres
 | Live logs (one summary line per chat turn) | `fly logs --app trash-chat` |
 | Change the PIN (signs out every browser) | `read -rs PIN && echo "CHAT_PIN=$PIN" \| fly secrets import --app trash-chat; unset PIN` |
 | Pause the chat | `fly scale count 0 --app trash-chat` (`fly scale count 1` to resume) |
-| Pause the refresh | `fly machine stop <id> --app trash-refresh`, or `fly machine destroy` |
+| Run the refresh now, without rebuilding | `fly machine list --app trash-refresh` shows the `nightly` machine's ID; then `fly machine start <id> --app trash-refresh` |
+| Pause the refresh | `fly machine destroy <id> --app trash-refresh --force`; `sh scripts/deploy_refresh.sh` creates it again |
 | Read chat logs | Each turn is `logs/chat/<date>/<thread>-<turn>.json` in the bucket, and a reset adds a `-reset.json` record. List them with `aws s3 ls s3://$BUCKET_NAME/logs/chat/ --endpoint-url https://fly.storage.tigris.dev`, or in the Tigris console (`fly storage dashboard trash-data`) |
 
 ## The chat page
@@ -200,6 +198,7 @@ fly machine update <id> --app trash-refresh --image registry.fly.io/trash-refres
   - A correct PIN clears that IP's count.
   - To lift a lockout early, delete the file and restart the chat (`fly machine restart <id> --app trash-chat`).
   - Someone with many IP addresses still gets 3 tries per address.
+- **One machine:** the chat runs on a single machine, because conversations and PIN attempt counts live in its memory.
 - **Conversations:** each browser gets a thread cookie. The last 6 turns are kept in memory as context. Reset starts a new thread; a restart clears every thread.
 - **Concurrency:** several visitors can chat at once, each question with its own tool trace. Two questions sent together finished in about 8 s each, the same as one alone.
 - **Spend:** about $0.08 per question. There is no cap beyond the PIN.

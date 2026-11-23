@@ -9,7 +9,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
-from .graph import CATALOG, DAYS, KPIS, LEVELS, METRIC, SITE_END, SITE_START, SITES, TYPE_OF, ancestor, is_site, nodes_of, under
+from .graph import CATALOG, DAYS, KPIS, LEVELS, METRIC, NAME_OF, SITE_END, SITE_START, SITES, TYPE_OF, ancestor, is_site, nodes_of, under
 
 daily_long = CATALOG.load("final_observations_daily")
 monthly_long = CATALOG.load("final_observations_monthly")
@@ -182,5 +182,5 @@ def descriptor_counts(kpi, entity_id, start, end):
 
 def site_label(site_id):
     s = SITES.loc[site_id]
-    return {"id": site_id, "name": s.address or site_id, "type": "Site", "district": s.district,
+    return {"id": site_id, "name": s.address or site_id, "type": "Site", "district": NAME_OF[s.district],
             "lat": None if pd.isna(s.lat) else round(float(s.lat), 5), "lon": None if pd.isna(s.lon) else round(float(s.lon), 5)}

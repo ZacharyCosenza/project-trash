@@ -83,3 +83,7 @@ sets:
       skills:
       - explain-drivers
       expect: 'For 2026-10-19 to 2026-11-15, no condition in the period raised East New York''s (Brooklyn 5) illegal dumping; its high level is due to its typical conditions: a high share of units in small buildings (0.51 against 0.40 in the typical district), its size and density, and vacant or industrial land (0.052 against 0.033), each with a short reason. Never says they add calls or changed. Short and plain: no quotation marks, never mentions a model, predictions or a typical volume, and explains only with what pushes in the direction asked about.'
+    - q: What is the worst address for illegal dumping in the city?
+      skills:
+      - locate
+      expect: 'Ranks addresses (sites) across the city, not districts, by illegal dumping requests in the 28 days ending 2026-11-15: 757 Huguenot Avenue in Staten Island 3 (Tottenville, Great Kills) is first with 23, well ahead of the next (10). Names the district by neighbourhood, not a code. May say calls are spread thinly (most addresses had one). Does not claim a rate per 1,000 units for an address or counts from before the recent window. Short and plain: no quotation marks, never mentions a model, predictions or a typical volume.'

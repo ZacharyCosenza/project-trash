@@ -83,28 +83,41 @@ def percentile(own, others):
 
 
 def rank_sites(kpi, scope, s, e, by="change", order="highest", n=10, min_calls=3):
-    """Sites inside scope by request count or change against the window before; both windows must lie in the recent window of request-level calls."""
+    """Sites inside scope by request count, or by change against the window before. Counts work for a week or a month (the whole
+    recent window of request-level calls); a change needs the window before inside it too, so only a week."""
+    extra = {}
     if by == "rate":
-        raise NotReportable("sites have no housing count, so they rank by count or change, not by calls per 1,000 units")
+        by, extra["ranked_by"] = "count", "request count: sites have no housing count, so they can't rank by calls per 1,000 units"
+    window = f"the recent window of request-level calls ({store.SITE_START.date()} to {store.SITE_END.date()})"
+    if s < store.SITE_START:
+        raise NotReportable(f"sites rank only within {window}")
     ps, pe = previous_window(s, e)
-    if ps < store.SITE_START:
-        raise NotReportable(f"sites rank within the recent window of request-level calls ({store.SITE_START.date()} to {store.SITE_END.date()}), "
-                            f"which holds a week and the week before but not a month and the month before: use period week, or by count over the week")
-    c = store.place_calls(scope, None if kpi == "all" else kpi, ps, e)
-    now, before = c[c.day >= s].groupby("site_id").size(), c[c.day <= pe].groupby("site_id").size()
-    t = pd.DataFrame({"count": now, "previous_count": before}).fillna(0).astype(int)
+    has_before = ps >= store.SITE_START
+    if by == "change" and not has_before:
+        raise NotReportable(f"{window} holds a week and the week before but not a month and the month before: for change use period week, "
+                            f"or rank by count over the month")
+    c = store.place_calls(scope, None if kpi == "all" else kpi, ps if has_before else s, e)
+    t = pd.DataFrame({"count": c[c.day >= s].groupby("site_id").size()})
+    if has_before:
+        t["previous_count"] = c[c.day <= pe].groupby("site_id").size()
+    t = t.fillna(0).astype(int)
     if by == "change":
         t = t[t.max(axis=1) >= min_calls]
+        t["change"] = [clean(gap(a, b)) for a, b in zip(t["count"], t.previous_count)]
+        t = t[t.change.notna()]
     else:
         t = t[t["count"] > 0]
-    t["change"] = [clean(gap(a, b)) for a, b in zip(t["count"], t.previous_count)]
-    key = {"change": "change", "count": "count"}[by]
-    t = t[t[key].notna()].sort_values([key, "count"], ascending=order != "highest")
-    rows = [{**store.site_label(site), "count": int(r["count"]), "previous_count": int(r.previous_count), "change": r.change} for site, r in t.head(n).iterrows()]
+    t = t.sort_values([by, "count"] if by == "change" else ["count"], ascending=order != "highest")
+    rows = [{**store.site_label(site), "count": int(r["count"]),
+             **({"previous_count": int(r.previous_count), "change": clean(gap(r["count"], r.previous_count))} if has_before else {})}
+            for site, r in t.head(n).iterrows()]
     rest = t.iloc[n:]
-    sites_by_count = t[t["count"] > 0]["count"].value_counts().sort_index(ascending=False)
-    return rows, len(t), {"not_shown": {"sites": len(rest), "requests": int(rest["count"].sum()), "previous_requests": int(rest.previous_count.sum())},
-                          "addresses_by_request_count": {f"{c} request" + ("s" if c != 1 else ""): int(n_) for c, n_ in sites_by_count.items()}}
+    sites_by_count = t["count"].value_counts().sort_index(ascending=False)
+    extra["not_shown"] = {"sites": len(rest), "requests": int(rest["count"].sum()), **({"previous_requests": int(rest.previous_count.sum())} if has_before else {})}
+    extra["addresses_by_request_count"] = {f"{c} request" + ("s" if c != 1 else ""): int(n_) for c, n_ in sites_by_count.items() if c > 0}
+    if not has_before:
+        extra["previous_window"] = None
+    return rows, len(t), extra
 
 
 def rank(kpi, level, scope, s, e, by="change", order="highest", n=10, min_calls=10):

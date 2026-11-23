@@ -236,7 +236,7 @@ def tool_locate_address(address: str) -> str:
         return _error(f"'{address}' is not among addresses with 311 trash requests from {DATA_START.date()} to {DATA_END.date()}", hint="try a nearby address, or ask about its district")
     recent = store.calls[store.calls.site_id.isin(hit.index)].groupby("site_id").size()
     hit = hit.assign(requests_recent=recent.reindex(hit.index).fillna(0).astype(int)).sort_values("requests_recent", ascending=False).head(5)
-    matches = [{**store.site_label(site), "district_name": NAME_OF[r.district], "requests_recent": int(r.requests_recent)} for site, r in hit.iterrows()]
+    matches = [{**store.site_label(site), "requests_recent": int(r.requests_recent)} for site, r in hit.iterrows()]
     return _json({"matches": matches, "recent_window": [str(SITE_START.date()), str(SITE_END.date())],
                   "note": "requests_recent counts this site's trash requests in the recent window; earlier requests are only in district totals"})
 
@@ -350,7 +350,7 @@ def tool_rank_entities_by_change(kpi: str, level: str = "District", scope: str =
 
     Args:
         kpi: KPI name, or "all" for the six trash KPIs combined.
-        level: District (default), Borough, or Site (addresses inside the scope, ranked by count or change within the recent window; use period week).
+        level: District (default), Borough, or Site (addresses inside the scope, ranked by count over the week or month, or by change over the week; worst or most addresses: by count).
         scope: Place to rank inside (default NYC), e.g. a borough or district id.
         period: week (7 days) or month (28 days, default), ending on the current day.
         end_date: Last day of the window, only for a question about a dated past period.
