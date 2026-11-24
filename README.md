@@ -2,6 +2,8 @@
 
 A knowledge graph of NYC 311 trash complaints, plus a Claude chat agent that answers questions over it.
 
+**Live:** [trash-chat.fly.dev](https://trash-chat.fly.dev) (PIN required) · **Code:** [ZacharyCosenza/project-trash](https://github.com/ZacharyCosenza/project-trash)
+
 - **The nightly refresh** (`src/insights`, kedro):
   - pulls every source;
   - builds the knowledge-graph tables and the model features;
@@ -242,9 +244,7 @@ Three schemes, each against two naive baselines. The score is normalised MAE, wh
 
 ![Model against naive baselines by validation scheme](docs/images/validation.png)
 
-The model beats both baselines in every scheme. Its skill against last week's count is highest for missed collection, which snow, holidays and ASP days move sharply:
-
-![Skill against last week's count by call type](docs/images/skill_by_call_type.png)
+The model beats both baselines in every scheme.
 
 ### Driver links
 
@@ -289,10 +289,6 @@ Every contribution stays in the insights table. The `final` stage marks it `surf
 | Construction permits | **Unusual:** bottom or top fifth of 4-week permits (about 108 or 315) | Commercial waste rises steadily with permits |
 | Small-building share, restaurants, vacant or industrial land, baskets | **Matches the district's level:** a push up only if the district has at least the median district's amount, a push down only if at most | Up to 70% of pushes pointed against the district's own value, which would say a district is high because of something it has little of |
 | Refuse tonnage, district size | Contributing only | No clear pattern across their range |
-
-The evidence for the event rules: when an event is absent, it still pushes (blue). Holidays, ASP days and heavy snow lower missed collection, and light snow raises it, only when they happen (orange):
-
-![Mean push of each event on each call type, with and without it](docs/images/event_drivers.png)
 
 | How the chat applies the rules | |
 |---|---|
@@ -392,7 +388,31 @@ The agent runs `claude-sonnet-5-5`; the eval grader runs `claude-opus-5-5`.
 .venv/bin/python -m chat.run --only 4 7 # selected questions
 ```
 
-The eval has 18 questions with expected behaviour ([eval/experiments.yaml](eval/experiments.yaml)); the last full run passed 16 of 17 at about $0.05 per question, and the new worst-address question passes. The API key comes from `ANTHROPIC_KEY`, or locally from the keys file named in `conf/local/parameters_local.yml`.
+The API key comes from `ANTHROPIC_KEY`, or locally from the keys file named in `conf/local/parameters_local.yml`.
+
+### Validation
+
+The eval ([eval/experiments.yaml](eval/experiments.yaml)) has 18 questions, each with the expected answer written from the tool outputs. The agent (`claude-sonnet-5-5`) answers each one. A grader (`claude-opus-5-5`) then marks it pass or fail: is it correct and complete, is it grounded in the tool results, and does it follow the answer style? Skill routing is checked in code. The latest run, after the address-ranking fix:
+
+| Skill | Example question | Questions | Passed |
+|---|---|---|---|
+| summarize-changes | What changed the most this week? | 1 | 1 |
+| locate | What is the worst address for illegal dumping in the city? | 3 | 3 |
+| explain-drivers | Why is illegal dumping so high in East New York compared with other Brooklyn districts? | 8 | 8 |
+| forecast-next-week | What is expected for missed collection in Staten Island 1 next week, and why? | 2 | 2 |
+| drill-to-address | What's going on at 957 Woodycrest Avenue in the Bronx? | 2 | 2 |
+| trust-and-lineage | How many rat complaints were there in Harlem last month? (declines: not a trash KPI) | 2 | 2 |
+| **Total** | | **18** | **18** |
+
+| Measure | Result |
+|---|---|
+| Answers passed | 18 of 18 |
+| Skill routed correctly | 18 of 18 |
+| Tool calls per question | 2.9 on average; 1 recoverable tool error in 52 calls |
+| Time per question | 5.9 s median, 8.2 s at most |
+| Cost per question | $0.055 for the agent, plus $0.016 for the grader |
+
+Each question was run once, and the grader hasn't been checked against human labels. Earlier runs of the same set passed 14 and 16 of 17. The miss in the 16-of-17 run was an incomplete answer, not a wrong number: a ranking that didn't say how many districts the driver reached.
 
 On load, the chat checks the graph and refuses to start if:
 - a place has two parents;
