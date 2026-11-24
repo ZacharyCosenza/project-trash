@@ -5,7 +5,7 @@ Two Fly apps share one Docker image and one Tigris bucket.
 | Piece | Fly app | Machine | Runs |
 |---|---|---|---|
 | Chat page | `trash-chat` | shared-cpu-2x, 2 GB, `ewr`. Starts on the first visit and stops itself after 10 idle minutes | `python -m chat.web` |
-| Nightly refresh | `trash-refresh` | performance-2x, 4 GB, `ewr`, scheduled daily | `scripts/nightly.sh` |
+| Nightly refresh | `trash-refresh` | performance-2x, 4 GB, `ewr`; started at 05:00 UTC (midnight in New York in winter) by a GitHub Actions cron | `scripts/nightly.sh` |
 | Data and logs | Tigris bucket | none | `01_raw`, `02_intermediate`, `03_model`, `04_final`, `logs/chat/`, `logs/pin_attempts.json` |
 
 Memory was measured locally:
@@ -18,7 +18,7 @@ Each machine is sized at twice its measured peak.
 
 ## How a refresh goes live
 
-1. `scripts/nightly.sh` runs `kedro run --env fly` with `data_window.end` set to yesterday (UTC).
+1. `scripts/nightly.sh` runs `kedro run --env fly` with `data_window.end` set to two days back in New York time, the last complete day. NYC publishes 311 data once a day, around 9:40 pm New York time, and that day is only partly filled; on one check it held 4,022 calls against the usual 10,000 to 11,000. So a run at midnight on the 25th uses data through the 23rd.
 2. Every layer is read from and written to the bucket (`conf/fly/globals.yml`), replacing the previous night's files. No earlier version is kept.
 3. If the run succeeds, the script calls `POST /api/admin/reload` on the chat. That stops the chat process, and the next visit starts it on the new data.
 4. The chat reads the final layer only when it starts. A run that fails leaves the chat running on what it already loaded.
@@ -163,11 +163,25 @@ fly machine list --app trash-chat
 
 Then open https://trash-chat.fly.dev, enter the PIN and ask a question.
 
-### 7. Schedule the nightly run
+### 7. Create the nightly machine
 ```bash
 sh scripts/deploy_refresh.sh
 ```
-This builds the image and creates one scheduled machine on `trash-refresh`, named `nightly`, that runs `scripts/nightly.sh` daily. Fly picks the time of day. Don't create scheduled machines by hand: each one runs the full refresh every night. `fly machine list --app trash-refresh` should show only `nightly`.
+This builds the image and creates one machine on `trash-refresh`, named `nightly`, that runs `scripts/nightly.sh` when started. It has no Fly schedule, because Fly's `--schedule daily` picks its own time of day. If an older `nightly` machine has a Fly schedule, the script replaces it. `fly machine list --app trash-refresh` should show only `nightly`.
+
+### 8. Start it at midnight from GitHub Actions
+[.github/workflows/nightly-refresh.yml](../.github/workflows/nightly-refresh.yml) starts `nightly` at 05:00 UTC every day: midnight in New York in winter, 1 am in summer, since GitHub's cron runs on UTC.
+
+It needs a Fly token that can only manage `trash-refresh`, stored as the repo secret `FLY_API_TOKEN`. Either pipe it straight into GitHub, so it is never printed:
+```bash
+gh auth login # once
+fly tokens create deploy --app trash-refresh | gh secret set FLY_API_TOKEN --repo ZacharyCosenza/project-trash
+```
+Or run `fly tokens create deploy --app trash-refresh` and paste the token at GitHub → the repo → Settings → Secrets and variables → Actions → New repository secret, named `FLY_API_TOKEN`.
+
+Then push the workflow to the default branch; GitHub only runs scheduled workflows from there. To test it, open Actions → Nightly refresh → Run workflow and watch `fly logs --app trash-refresh`.
+
+GitHub can start scheduled jobs a few minutes late. It also pauses them after 60 days without a commit to the repo, and re-enabling them is one click under Actions.
 
 ## After a code change
 
@@ -177,7 +191,7 @@ sh scripts/deploy_refresh.sh # refresh: rebuild the image and move the nightly m
 sh scripts/deploy_refresh.sh --run # same, and start a refresh now
 ```
 
-Here the scheduled machine runs our own image. That differs from project-recommendation, whose cron machine runs a fixed public curl image. So after a pipeline change, the machine has to be moved onto the new image, and `deploy_refresh.sh` does that: it finds the `nightly` machine by name and updates it without starting a run. It also retries for a couple of minutes if the just-pushed image hasn't reached every registry region yet (`MANIFEST_UNKNOWN`).
+Here the refresh machine runs our own image. That differs from project-recommendation, whose cron machine runs a fixed public curl image. So after a pipeline change, the machine has to be moved onto the new image, and `deploy_refresh.sh` does that: it finds the `nightly` machine by name and updates it without starting a run. It also retries for a couple of minutes if the just-pushed image hasn't reached every registry region yet (`MANIFEST_UNKNOWN`).
 
 ## Operations
 
@@ -186,8 +200,9 @@ Here the scheduled machine runs our own image. That differs from project-recomme
 | Live logs (one summary line per chat turn) | `fly logs --app trash-chat` |
 | Change the PIN (signs out every browser) | `read -rs PIN && echo "CHAT_PIN=$PIN" \| fly secrets import --app trash-chat; unset PIN` |
 | Pause the chat | `fly scale count 0 --app trash-chat` (`fly scale count 1` to resume) |
-| Run the refresh now, without rebuilding | `fly machine list --app trash-refresh` shows the `nightly` machine's ID; then `fly machine start <id> --app trash-refresh` |
-| Pause the refresh | `fly machine destroy <id> --app trash-refresh --force`; `sh scripts/deploy_refresh.sh` creates it again |
+| Run the refresh now, without rebuilding | GitHub → Actions → Nightly refresh → Run workflow; or `fly machine start <id> --app trash-refresh`, with the ID from `fly machine list --app trash-refresh` |
+| Pause the refresh | GitHub → Actions → Nightly refresh → ⋯ → Disable workflow |
+| Check last night's refresh | `fly machine status <id> --app trash-refresh` (a new `exit` event with `exit_code=0`); `fly logs --app trash-refresh --no-tail \| grep "refresh done"`; `curl -s https://trash-chat.fly.dev/healthz` (`data_end` is two days before the run) |
 | Read chat logs | Each turn is `logs/chat/<date>/<thread>-<turn>.json` in the bucket, and a reset adds a `-reset.json` record. List them with `aws s3 ls s3://$BUCKET_NAME/logs/chat/ --endpoint-url https://fly.storage.tigris.dev`, or in the Tigris console (`fly storage dashboard trash-data`) |
 
 ## The chat page

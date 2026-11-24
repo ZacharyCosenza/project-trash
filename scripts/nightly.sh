@@ -1,8 +1,11 @@
 #!/bin/sh
-# Nightly refresh on the trash-refresh machine: rebuild every layer in Tigris (overwriting the last run), then restart the chat.
+# Nightly refresh on the trash-refresh machine, started at midnight New York time by .github/workflows/nightly-refresh.yml.
+# Rebuilds every layer in Tigris (overwriting the last run), then restarts the chat.
 set -eu
 cd /app
-END=$(date -u -d yesterday +%F)
+# NYC publishes 311 data once a day (around 9:40 pm New York time), with that day only partly filled. So the last complete
+# day is two days back in New York time: a run at midnight on the 25th uses data through the 23rd.
+END=$(python -c "from datetime import datetime, timedelta; from zoneinfo import ZoneInfo; print((datetime.now(ZoneInfo('America/New_York')) - timedelta(days=2)).date())")
 
 kedro run --env fly --params "data_window.end=$END"
 

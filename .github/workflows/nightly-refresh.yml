@@ -1,0 +1,21 @@
+name: Nightly refresh
+
+# Starts the trash-refresh machine ("nightly") at 05:00 UTC: midnight in New York in winter, 1 am in summer.
+# GitHub runs scheduled workflows from the default branch, sometimes a few minutes late.
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Start the refresh machine
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          ID=$(flyctl machine list --app trash-refresh --json | jq -r '.[] | select(.name == "nightly") | .id')
+          if [ -z "$ID" ]; then echo "no machine named nightly on trash-refresh; run scripts/deploy_refresh.sh"; exit 1; fi
+          flyctl machine start "$ID" --app trash-refresh

@@ -48,7 +48,7 @@ Every source is pulled in full on each refresh (the `raw` stage) from NYC Open D
 
 | Source | Dataset | What is used | Feeds |
 |---|---|---|---|
-| 311 service requests | `erm2-nwe9` | Trash complaint types from 2025-01-01 to yesterday; 2024 daily counts as lag history only | KPIs, sites, request-level calls, prior trends |
+| 311 service requests | `erm2-nwe9` | Trash complaint types from 2025-01-01 to the last complete day (two days back; the newest published day is partial); 2024 daily counts as lag history only | KPIs, sites, request-level calls, prior trends |
 | PLUTO | `64uk-42ks` | Tax lots: residential units, building size, land use | Residential units, small-building share, vacant or industrial land |
 | DOHMH restaurant inspections | `43nn-pn8j` | Unique restaurants | Restaurants per 1,000 units |
 | DSNY litter basket inventory | `8znf-7b2c` | Basket locations | Baskets per km² |
@@ -427,9 +427,10 @@ On load, the chat checks the graph and refuses to start if:
 ```mermaid
 flowchart LR
   subgraph fly["Fly.io"]
-    REF["trash-refresh<br/>scheduled machine, daily<br/>performance-2x, 4 GB<br/>kedro run --env fly"]
+    REF["trash-refresh<br/>machine started at midnight<br/>performance-2x, 4 GB<br/>kedro run --env fly"]
     CHAT["trash-chat<br/>FastAPI + Claude agent<br/>shared-cpu-2x, 2 GB<br/>stops when idle"]
   end
+  GHA["GitHub Actions<br/>cron, 05:00 UTC"] -- "starts" --> REF
   SRC["NYC Open Data<br/>Open-Meteo"] --> REF
   REF -- "overwrites every layer" --> TIG[("Tigris bucket<br/>01_raw, 02_intermediate,<br/>03_model, 04_final, logs")]
   REF -- "reload after the run" --> CHAT
@@ -441,7 +442,7 @@ flowchart LR
 
 | Piece | Where | Detail |
 |---|---|---|
-| Nightly refresh | `trash-refresh` | `scripts/nightly.sh`: kedro with data up to yesterday, then a reload call to the chat |
+| Nightly refresh | `trash-refresh` | Started at midnight New York time by a GitHub Actions cron (`.github/workflows/nightly-refresh.yml`). `scripts/nightly.sh` runs kedro with data through the last complete day (two days back), then calls the chat to reload |
 | Chat | `trash-chat` | One machine. It starts on the first visit, loads the final layer, and stops after 10 idle minutes |
 | Storage | Tigris (S3-compatible) | Every layer plus the logs. Each refresh replaces the previous data |
 | Image | `Dockerfile` | One image for both apps; CPU-only xgboost |
@@ -452,7 +453,7 @@ Measured peak memory is about 2.0 GB for the refresh and 1.0 GB for the chat. Se
 
 ```bash
 .venv/bin/kedro run # all four stages
-.venv/bin/kedro run --params "data_window.end=$(date -d yesterday +%F)" # with yesterday as the last day
+.venv/bin/kedro run --params "data_window.end=$(date -d '2 days ago' +%F)" # with the last complete day as the end
 .venv/bin/kedro run --pipelines intermediate,model,final # rebuild without pulling (about 70 s)
 .venv/bin/kedro run --nodes ft_snowfall_cm # one feature block
 ```
@@ -484,7 +485,7 @@ All configuration is in `conf/`, read by both the refresh and the chat.
 | `src/insights/` | The kedro package: `pipeline_registry.py` and `pipelines/raw`, `intermediate` (`aggregates.py`, `features.py`), `model`, `final` |
 | `src/chat/` | `conf.py`, `graph.py` (place tree, metrics, links, load checks), `store.py`, `analysis.py`, `model_view.py` (forecasts and attribution), `names.py`, `tools.py`, `agent.py`, `grader.py`, `run.py`, `skills/`, `web/` |
 | `conf/` | Configuration, above |
-| `scripts/` | `nightly.sh` (the refresh run) and `deploy_refresh.sh` (rebuild and reschedule the refresh) |
+| `scripts/`, `.github/workflows/` | `nightly.sh` (the refresh run), `deploy_refresh.sh` (rebuild the refresh machine) and `nightly-refresh.yml` (the midnight cron that starts it) |
 | `Dockerfile`, `fly.toml` | The image and the chat app |
 | `notebooks/` | `ml_model.ipynb` (features, validation, driver links, SHAP) and `driver_rules.ipynb` (the analysis behind the business rules) |
 | `eval/` | `experiments.yaml`: 18 questions with expected behaviour |

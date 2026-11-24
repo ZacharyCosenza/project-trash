@@ -23,6 +23,7 @@ dependencies = [
     "fastapi",
     "uvicorn",
     "s3fs",
+    "tzdata",
 ]
 
 [tool.kedro]
