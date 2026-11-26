@@ -3,9 +3,10 @@
 Routes:
   GET  /                  the chat page, or the PIN page until the browser has unlocked
   POST /api/unlock        checks the PIN (CHAT_PIN) and sets a signed cookie; pin_max_attempts wrong PINs lock that IP out for pin_lockout_hours
-  POST /api/chat          streams one answer as NDJSON events (status, text, replace, done, error)
+  POST /api/chat          streams one answer as NDJSON events (status, text, replace, visual, done, error)
   POST /api/reset         clears this browser's conversation and starts a new thread
   POST /api/heartbeat     keeps the machine awake while a page is open
+  GET  /api/shapes        the district outlines the page's maps draw (unlocked browsers only)
   POST /api/admin/reload  bearer CRON_TOKEN; stops the app so its next start loads the new final layer
   GET  /healthz           health check
 
@@ -28,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import conf
 from ..agent import ask_stream
-from ..graph import META, PARAMS, SETTINGS
+from ..graph import META, PARAMS, SETTINGS, SHAPES
 
 WEB = SETTINGS["web"]
 STATIC = Path(__file__).resolve().parent / "static"
@@ -148,6 +149,13 @@ async def unlock(request: Request):
     return response
 
 
+@app.get("/api/shapes")
+def shapes(request: Request):
+    if not _unlocked(request):
+        return JSONResponse({"error": "locked"}, status_code=401)
+    return JSONResponse(SHAPES, headers={"Cache-Control": "private, max-age=86400"})
+
+
 @app.post("/api/heartbeat")
 def heartbeat(request: Request):
     return {"ok": _unlocked(request)}
@@ -195,7 +203,8 @@ async def chat(request: Request):
                                 "skill": next((t["input"].get("name") for t in r["trace"] if t["tool"] == "load_skill" and isinstance(t["input"], dict)), None),
                                 "tool_calls": [{"tool": t["tool"], "input": t["input"], "ms": t.get("ms"),
                                                 "output": t["output"][: SETTINGS["logs"]["max_logged_tool_chars"]]} for t in r["trace"]],
-                                "tokens": r["tokens"], "cost": round(r["cost"], 5), "seconds": seconds, "stop_reason": r["stop_reason"]})
+                                "tokens": r["tokens"], "cost": round(r["cost"], 5), "seconds": seconds, "stop_reason": r["stop_reason"],
+                                "visual": r["visual"]})
                     print(f"turn thread={thread_id} n={thread['turn']} cost=${r['cost']:.3f} seconds={seconds}", flush=True)
                     yield json.dumps({"type": "done", "cost": round(r["cost"], 4), "seconds": seconds}) + "\n"
                 else:

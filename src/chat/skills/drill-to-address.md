@@ -8,3 +8,4 @@ Tools: locate_address, find_entities, get_entity, list_requests, compare_kpi, ra
 3. For the addresses inside a block: list_requests with the block id (top_sites, descriptors, repeats), or rank_entities_by_change with level Site and scope the block's district. get_entity with a site id gives that address's requests by type.
 4. If the address has few or no recent requests, say so plainly and give its block's recent calls instead. Never claim a count from before the recent window for an address.
 Answer: at most three sentences: the address or block (by its streets) and district, then its recent calls and what kind dominate (or its chance of a call in the next 28 days if asked), then any repeat pattern or the addresses where calls concentrate.
+Visual: show_visual kind place_map with the block id (or the address's site id) in entity_ids, in the same turn as get_entity or list_requests.

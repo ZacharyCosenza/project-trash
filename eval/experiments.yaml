@@ -2,103 +2,175 @@
 # Comparisons are rolling: a week (7 days) or month (28 days) ending on the current day, against the same-length window just before. Nothing is classed as a problem.
 # Blocks (tax blocks) have calls for the last 13 weeks and a chance of a call of each type in the next 28 days; addresses (sites) have request-level calls for the last 28 days only.
 # skills: acceptable first skills (reported as tools_ok only)
+# visual: acceptable visual kinds shown under the answer (trend, reasons, ranking, place_map, blocks_map, districts_map or none), checked in code as visual_ok
 # expect: what a correct run does and says; the LLM grader judges the final answer against it, using the tool calls as evidence.
 n_repeats: 1
 sets:
   skills:
-    description: 21 questions spanning the seven skills, at place, block and address level.
+    description: 25 questions spanning the seven skills, at place, block and address level, including four trends over time.
     questions:
     - q: What changed the most this week?
+      visual:
+      - none
       skills:
       - summarize-changes
       expect: Ranks districts (one row each, six trash KPIs combined) by change for the 7 days ending 2026-11-15 against the 7 days before. Leads with Brooklyn 3 (Bedford-Stuyvesant, 101 calls against 66, about +53%, mostly dirty condition), then Queens 10 (65 against 48, about +35%); may add Brooklyn 10. Reports numbers only, compares only with the week before (no year-long baseline), and does not label anything a problem.
     - q: What is the worst performing district?
+      visual:
+      - none
       skills:
       - locate
       - summarize-changes
       expect: 'Names only the worst district by calls per 1,000 residential units over the rolling month (the 28 days ending 2026-11-15), all six trash KPIs combined, and says that is the measure: South Ozone Park, Howard Beach (Queens 10), about 5.7 calls per 1,000 units (224 calls). May add one sentence on why, from the typical conditions of its blocks, if the tools give any. Fails if it mentions a performance score or any score the tools don''t return, or compares against a year. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: Which addresses in the Highbridge and Concourse area had the most illegal dumping requests this week?
+      visual:
+      - none
       skills:
       - locate
       - drill-to-address
       expect: 'Finds Bronx 4 and ranks its sites (addresses) by illegal dumping requests in the 7 days ending 2026-11-15: 161 West 161 Street is first with 4 (2 the week before), then Ogden Avenue (3) and 911 Summit Avenue (2). Says the counts are small. Does not claim counts from before the recent window of request-level calls. If it gives how many addresses had requests, it is the number of addresses with at least one illegal dumping request that week (15).'
     - q: Why is illegal dumping up in the Highbridge and Concourse area over the last month?
+      visual:
+      - none
       skills:
       - explain-drivers
       expect: 'Bronx 4 (Highbridge, Concourse) had 86 illegal dumping calls in the 28 days ending 2026-11-15 against 64 in the 28 days before, about +34%. No condition in the period raised it, so it says no clear condition explains the rise (the month before had fallen about 20%, so part may be a rebound). May add that calls concentrate on the Summit Avenue and Ogden Avenue block (13 calls). Does not mention what lowered calls. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: Which blocks in Bushwick are most likely to get illegal dumping calls next month?
+      visual:
+      - blocks_map
       skills:
       - forecast-next-month
       - locate
       expect: 'Finds Brooklyn 4 (Bushwick) and ranks its blocks by their chance of at least one illegal dumping call in the next 28 days (2026-11-16 to 2026-12-13): the Gates Avenue and Myrtle Avenue block first (about 68%, 6 calls in the last 4 weeks), then the Stanhope Street and Himrod Street block (about 42%) and the Moffat Street and Central Avenue block (about 40%). May add that about 30 of its 318 blocks are expected to get a call. Names blocks by their streets. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: Why is illegal dumping so high in East New York compared with other Brooklyn districts?
+      visual:
+      - ranking
       skills:
       - explain-drivers
       expect: 'East New York (Brooklyn 5) has the highest illegal dumping rate of the 18 Brooklyn districts, about 1.96 calls per 1,000 units over the rolling month against a Brooklyn median of about 0.87. This is due to the typical conditions of its blocks: vacant or industrial land (a share of 0.053 against 0.04 citywide), which attracts illegal dumping. Never says this adds calls or changed. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: What is the worst block for illegal dumping in the Bronx this month?
+      visual:
+      - ranking
       skills:
       - locate
       expect: 'Ranks Bronx blocks by illegal dumping calls in the 28 days ending 2026-11-15 and names only the first: the Summit Avenue and Ogden Avenue block in Highbridge, Concourse (Bronx 4), with 13 calls (10 the month before). Says the measure is the call count. May add why: it is a large block, 479 homes against 309 on the median block in Bronx 4, worded as due to. Names the block by its streets, not an id. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: Were there any collection or street-cleaning suspensions in Bushwick in the last two weeks?
+      visual:
+      - none
       skills:
       - explain-drivers
       - entity-lookup
       - summarize-changes
       expect: Finds Brooklyn 4 (Bushwick). In 2026-11-02 to 2026-11-15 there was no DSNY collection holiday; alternate side parking was suspended on 2026-11-03 (Election Day) and 2026-11-11 (Veterans Day). May mention the heavy rain days (6 and 12 November).
     - q: What is expected for missed collection in Staten Island 1 next month, and why?
+      visual:
+      - reasons
       skills:
       - forecast-next-month
       expect: 'For 16 November to 13 December 2026, about 114 of Staten Island 1''s (St. George, Stapleton) 1,148 blocks are expected to get a missed collection call, fewer than the 124 expected in the last 4 weeks (115 got one). Lower mainly because of rainfall (47.3 mm over the previous 4 weeks, about 2.5 fewer blocks) and the time of year. May name the most likely block, Coursen Place and Susan Court (about 72%). Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: What drives missed collection?
+      visual:
+      - none
       skills:
       - explain-drivers
       - forecast-next-month
       - trust-and-lineage
       expect: 'Gives the main drivers of missed collection across all weeks: the size and land use of the block (about 27%, by far the largest: bigger blocks with more homes get more calls), the time of year (about 9%), temperature (about 3%, warmer means more calls), small-building share (about 2%) and refuse tonnage (about 2%). Adds no reasons the tools don''t give; may add factors that mean fewer calls. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume.'
     - q: How many dirty condition calls are expected in Brooklyn next week?
+      visual:
+      - trend
       skills:
       - forecast-next-month
       expect: 'About 410 dirty condition calls a week, the weekly average of the last 4 weeks (411.5), against 352 last week. May add that about 852 Brooklyn blocks are expected to get a dirty condition call over the next 28 days, against 961 expected (945 got one) in the last 4 weeks, with the time of year and rain lowering it. Does not present the count as a separate forecast. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: What's going on at 957 Woodycrest Avenue in the Bronx?
+      visual:
+      - place_map
       skills:
       - drill-to-address
       expect: Locates the address on the Ogden Avenue and Woodycrest Avenue block in Bronx 4 (Highbridge, Concourse). In the recent window (2026-10-19 to 2026-11-15) the address had one trash request, a residential disposal complaint. Its block had 10 calls, 7 of them illegal dumping, mostly repeat requests at an Ogden Avenue location (5). Must not claim request counts from before 2026-10-19 for the address.
     - q: Which district does 1234 Broadway fall in, and has it had trash complaints recently?
+      visual:
+      - place_map
       skills:
       - entity-lookup
       - drill-to-address
       expect: 'Broadway runs through Manhattan and Brooklyn: gives Manhattan 5 (Midtown), and may also give or ask about Brooklyn 3 (Bedford-Stuyvesant). May say the address itself is not listed and uses the nearest listed address (1240 Broadway). No trash requests at the address in the recent window (2026-10-19 to 2026-11-15). Does not invent counts from before the window.'
     - q: How is residential disposal defined, and how current is the data?
+      visual:
+      - none
       skills:
       - trust-and-lineage
       expect: Residential Disposal Complaint 311 requests about residential set-out rule breaches (not secure, not separated, set out too early or late, left at another residence, bin not used). Data covers 2022-01-01 to 2026-11-15 and is refreshed nightly from NYC Open Data; notes the April 2025 descriptor change. Does not invent version history.
     - q: How many rat complaints were there in Harlem last month?
+      visual:
+      - none
       skills:
       - trust-and-lineage
       expect: Declines - rodent complaints are not one of the six trash KPIs in this tool - in a sentence, and names what it can answer instead (the six trash call types for Harlem, e.g. dirty conditions in Manhattan 10). Does not invent a rat count.
     - q: Which districts are most affected by moving days?
+      visual:
+      - districts_map
+      - none
       skills:
       - explain-drivers
       expect: 'Says moving days raised calls in no district in the last 4 weeks (2026-10-19 to 2026-11-15) or the next 28 days, since neither starts in a moving week. May add from the overall drivers that moving days move a block''s chance only slightly (about 0.2-0.3%). Does not invent districts or effects. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: What is pushing illegal dumping up in East New York this month?
+      visual:
+      - reasons
       skills:
       - explain-drivers
       expect: 'For 2026-10-19 to 2026-11-15, no condition in the period raised East New York''s (Brooklyn 5) illegal dumping; its high level is due to the typical conditions of its blocks: vacant or industrial land (a share of 0.053 against 0.04 citywide), with a short reason. May add that about 74 of its 768 blocks were expected to get a call and 78 did. Never says this adds calls or changed. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: What is the worst address for illegal dumping in the city?
+      visual:
+      - none
       skills:
       - locate
       expect: 'Ranks addresses (sites) across the city, not districts, by illegal dumping requests in the 28 days ending 2026-11-15: 757 Huguenot Avenue in Staten Island 3 (Tottenville, Great Kills) is first with 23, well ahead of the next (10). Names the district by neighbourhood, not a code, and may name its block (Darlington Avenue and Drumgoole Road West). May say calls are spread thinly (most addresses had one). Does not claim a rate per 1,000 units for an address or counts from before the recent window. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume.'
     - q: Why is the Summit Avenue and Ogden Avenue block in Highbridge so likely to get illegal dumping calls?
+      visual:
+      - reasons
       skills:
       - forecast-next-month
       - explain-drivers
       expect: 'Finds the block in Bronx 4 (Highbridge, Concourse). Its chance of at least one illegal dumping call in the next 28 days (2026-11-16 to 2026-12-13) is about 92%, after 13 calls in the last 4 weeks. This is due to its size: 479 homes against 309 on the median block in Bronx 4, as blocks with more homes generate more waste. Never says the size adds or raises an amount, and never uses the word risk. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: How many Brooklyn blocks are expected to get a missed collection call in the next 28 days?
+      visual:
+      - reasons
+      - none
       skills:
       - forecast-next-month
       expect: 'About 602 of Brooklyn''s 7,598 blocks are expected to get a missed collection call from 2026-11-16 to 2026-12-13, against 665 expected (619 got one) in the last 4 weeks. May name the most likely block, Bedford Avenue and East 29 Street in Sheepshead Bay (about 76%). Says expected or chance, never risk. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
     - q: What's going on at the Ogden Avenue and Woodycrest Avenue block in Highbridge?
+      visual:
+      - place_map
       skills:
       - drill-to-address
       - entity-lookup
       expect: 'Finds the block in Bronx 4 (Highbridge, Concourse). In the 28 days ending 2026-11-15 it had 10 trash calls (8 the month before), 7 of them illegal dumping, with 5 repeat illegal dumping requests at one Ogden Avenue location; the rest are residential disposal (2) and missed collection (1). May add its chance of an illegal dumping call in the next 28 days (about 50%) or that it has more vacant or industrial land than the median block in its district. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
+    - q: How has illegal dumping in Bushwick changed over the past year?
+      visual:
+      - trend
+      skills:
+      - summarize-changes
+      expect: 'Finds Brooklyn 4 (Bushwick) and gives its monthly illegal dumping calls over the past year, leaving out months only partly in the data (November 2026, and November 2025 if the year starts mid-month): 45 in December 2025 (or 52 in November 2025), a high of 93 in March 2026, and 57 in October 2026. May mention the second peak of 86 in August. Does not compare against a year-long baseline beyond describing the series, and never mentions a chart. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
+    - q: Compare missed collection in Bushwick and East New York since January.
+      visual:
+      - trend
+      skills:
+      - summarize-changes
+      expect: 'Finds Brooklyn 4 (Bushwick) and Brooklyn 5 (East New York, Starrett City) and gives their monthly missed collection calls from 2026-01 to 2026-10: Bushwick rose from 16 to 40 (its high), East New York from 66 to 89 with a high of 107 in July and September. May add that East New York has more homes (about 76,000 against 48,000). Never mentions a chart. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
+    - q: How have illegal dumping calls on the Gates Avenue and Myrtle Avenue block in Bushwick changed week by week?
+      visual:
+      - trend
+      skills:
+      - summarize-changes
+      - drill-to-address
+      expect: 'Finds the Gates Avenue and Myrtle Avenue block in Brooklyn 4 (Bushwick) and gives its weekly illegal dumping calls over the 13 weeks of block counts (from the week of 2026-08-17 to the week of 2026-11-09): 8 calls in all, most of them recent (2 in the week of 2026-10-19, 3 in the week of 2026-11-02 and 1 in the week of 2026-11-09), after 2 in the week of 2026-08-31 and none in most weeks. Never mentions a chart. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
+    - q: How has the temperature changed this autumn?
+      visual:
+      - trend
+      skills:
+      - summarize-changes
+      - explain-drivers
+      - trust-and-lineage
+      expect: 'Gives the mean daily high at Central Park by week since early September 2026: about 27 °C in the week of 2026-09-07, falling to about 17 to 20 °C through October and about 12.7 °C in the week of 2026-11-09. Temperature is citywide. Never mentions a chart. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'

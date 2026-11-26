@@ -2,14 +2,59 @@ const messages = document.getElementById("messages");
 const form = document.getElementById("ask");
 const question = document.getElementById("question");
 const send = document.getElementById("send");
+const greeting = document.getElementById("empty").cloneNode(true);
 let busy = false;
+
+const SAYINGS = [
+  "Walkin' here, walkin' here",
+  "Schleppin'",
+  "Noodlin' on it",
+  "Percolatin' like bodega coffee",
+  "Fuhgeddaboudit... no wait, rememberin'",
+  "Hailin' a cab",
+  "Waitin' on the G train",
+  "Double-parkin' a thought",
+  "Ruminatin' on the stoop",
+  "Cogitatin' over a bacon, egg and cheese",
+  "Mullin' it over on the fire escape",
+  "Foldin' a slice",
+  "Stand clear of the closin' doors",
+  "Grabbin' a bagel, one sec",
+  "Jaywalkin' through the numbers",
+  "Askin' the super",
+  "Shooin' the pigeons",
+  "Takin' the express, not the local",
+  "Checkin' with the bodega cat",
+  "Squeezin' onto the 6 train",
+  "Chasin' Pizza Rat",
+  "Movin' the car for alternate side",
+];
+let lastSaying = "";
+
+function saying() {
+  let next = lastSaying;
+  while (next === lastSaying) next = SAYINGS[Math.floor(Math.random() * SAYINGS.length)];
+  lastSaying = next;
+  return next;
+}
 
 function add(kind, text) {
   document.getElementById("empty")?.remove();
   const div = document.createElement("div");
   div.className = `msg ${kind}`;
   div.textContent = text;
-  messages.appendChild(div);
+  if (kind === "user") {
+    messages.appendChild(div);
+  } else {
+    const row = document.createElement("div");
+    row.className = "row";
+    const avatar = document.createElement("img");
+    avatar.className = "avatar";
+    avatar.src = "/static/dumpy.png";
+    avatar.alt = "";
+    row.append(avatar, div);
+    messages.appendChild(row);
+  }
   messages.scrollTop = messages.scrollHeight;
   return div;
 }
@@ -19,10 +64,18 @@ async function ask(text) {
   send.disabled = true;
   add("user", text);
   const bubble = add("bot", "");
+  const row = bubble.parentElement;
+  row.classList.add("thinking");
   const status = document.createElement("div");
   status.className = "status";
-  status.textContent = "Thinking";
+  status.setAttribute("aria-hidden", "true");
+  status.textContent = saying();
   bubble.appendChild(status);
+  let chatter = setInterval(() => { status.textContent = saying(); }, 2500);
+  const quiet = () => {
+    clearInterval(chatter);
+    row.classList.remove("thinking");
+  };
   let answer = "";
   try {
     const response = await fetch("/api/chat", {
@@ -48,12 +101,17 @@ async function ask(text) {
         const event = JSON.parse(line);
         if (event.type === "status") {
           status.textContent = event.text;
+          clearInterval(chatter);
+          chatter = setInterval(() => { status.textContent = saying(); }, 2500);
         } else if (event.type === "text") {
+          quiet();
           answer += event.delta;
           bubble.textContent = answer;
         } else if (event.type === "replace") {
           answer = event.text;
           bubble.textContent = answer;
+        } else if (event.type === "visual") {
+          row.after(renderVisual(event.spec));
         } else if (event.type === "error") {
           bubble.textContent = event.text;
           bubble.classList.add("error");
@@ -65,6 +123,7 @@ async function ask(text) {
     bubble.textContent = "The connection dropped. Please try again.";
     bubble.classList.add("error");
   } finally {
+    quiet();
     status.remove();
     busy = false;
     send.disabled = false;
@@ -91,11 +150,7 @@ document.getElementById("reset").addEventListener("click", async () => {
   if (busy) return;
   await fetch("/api/reset", {method: "POST"});
   messages.innerHTML = "";
-  const empty = document.createElement("div");
-  empty.className = "empty";
-  empty.id = "empty";
-  empty.textContent = "New conversation. Ask a question below.";
-  messages.appendChild(empty);
+  messages.appendChild(greeting.cloneNode(true));
   question.focus();
 });
 

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-NYC 311 trash knowledge graph with two services sharing one `conf/`: a nightly kedro refresh (`src/insights`) and a Claude chat agent (`src/chat`) that only reads the refresh's final layer. README.md is the full reference; this file covers how to work here.
+NYC 311 trash knowledge graph with two services sharing one `conf/`: a nightly kedro refresh (`src/insights`) and a Claude chat agent (`src/chat`) that only reads the refresh's final layer. README.md is the high-level overview; the full reference is in `docs/` (DS.md for data, the graph and the model; AGENTIC.md for the agent; DEPLOY.md for deployment). This file covers how to work here.
 
 ## Commands
 
@@ -16,7 +16,7 @@ Use the project venv: `.venv/bin/python`, `.venv/bin/kedro`.
 .venv/bin/kedro run --pipelines final # republish final tables and business rules only
 .venv/bin/python -m chat.run --ask "Which blocks in Bushwick are most likely to get dumping calls?" --trace # one ungraded question, with tool calls
 .venv/bin/python -m chat.run --only 3 12 13 # selected eval questions (1-based)
-.venv/bin/python -m chat.run # full eval, 21 questions, ~$1.65
+.venv/bin/python -m chat.run # full eval, 25 questions, ~$2.05
 PORT=8091 .venv/bin/python -m chat.web # web page locally (8080 is taken by a local Airflow)
 docker build -t trash-chat:test . # image check before a deploy
 ```
@@ -49,7 +49,9 @@ Model training, `chat.run` and anything else that calls the Anthropic API cost m
   3. `format_check` enforces the sentence limit and the banned words, and `fit_format` repairs failures.
   - `ask()` wraps `ask_stream` for the CLI and the eval.
   - Each call gets its own tool trace (`make_tools(trace)`). Keep it that way: no module-level mutable state in the agent, because several users chat at once.
+- **Charts and maps** (`src/chat/visuals.py`, `static/visuals.js`, `docs/AGENTIC.md` section 6): the agent calls `show_visual` where a skill's Visual line says; the server builds the spec from the same functions the tools use, never from the agent's numbers. `traced` keeps the spec on the trace and gives the agent one line; `ask_stream` sends a `visual` event after the answer. At most one per answer, refused when too thin or too dense, and the answer never mentions it. Maps use `final_district_shapes`, served by `/api/shapes`.
 - **Web** (`src/chat/web/`): FastAPI, NDJSON streaming, plain-JS page with no build step, NYC blue `#0039a6` and orange `#ff6319`.
+  - The bot is Dumpy, the mascot: `static/dumpy.png` is a transparent, resized copy of `docs/images/dumpy.png` (`docs/` isn't in the image). Every answer is his speech bubble. While he works, the page shows `TOOL_STATUS` lines and rotating NYC sayings (`SAYINGS` in `chat.js`); answers themselves keep the house style.
   - PIN cookie signed with a key derived from `CHAT_PIN`.
   - 3-attempt IP lockout, persisted to `<logs>/pin_attempts.json`.
   - Conversations are in memory, so the chat must run on one machine.
@@ -109,9 +111,10 @@ After a major change, update both documents in the same task, without waiting to
 
 | Document | Path | What to update |
 |---|---|---|
-| README | `README.md` | The matching section: 1 Data, 2 Knowledge graph, 3 Model/features/rules, 4 Chat (including the Validation tables), 5 Engineering and deployment. Tables over prose |
+| README | `README.md` | High level, for a general reader: the example answers, at a glance, what it knows, how well it predicts, what drives the calls, the eval summary and limitations. Detail belongs in `docs/`, not here |
 | Portfolio | `/home/zaccosenza/code/portfolio/projects/knowledge-graph-agent/index.qmd` | The same facts, in the portfolio's style: first person, narrative, bold lead-ins, `**Figure N.**` captions, an "Assumptions and Limitations" list |
 | Data science reference | `docs/DS.md` | Any change to sources, windows, targets, features or `driver_rules`, with counts and thresholds from the current build |
+| Agent reference | `docs/AGENTIC.md` | Any change to the agent loop, prompts, skills, tools, charts and maps, style checks, models or eval results |
 | Deploy guide | `docs/DEPLOY.md` | Any change to apps, secrets, machines or commands |
 
 How:
@@ -120,10 +123,10 @@ How:
   - Eval: the latest `logs/log_*.json` (`summary`, plus per-result `seconds`, `cost`, `tool_calls`, `skill`).
   - Row counts: the final tables.
   - Keep README, portfolio and eval figures identical.
-- **Images.** The README shows only the validation chart, the driver-links heatmap and the six SHAP beeswarms, all in `docs/images/`.
+- **Images.** All in `docs/images/`. The README shows only Dumpy (`dumpy_small.png`, a transparent copy of the user's `dumpy.png`), the validation chart and the driver-links heatmap; `docs/DS.md` shows the heatmap and the six SHAP beeswarms.
   - SHAP plots: copy from `data/03_model/shap/`.
   - Validation chart and heatmap: re-execute `notebooks/block_model.ipynb` (`jupyter nbconvert --execute --inplace`) and extract its first two PNGs, so the plots match the current model.
-  - The portfolio uses `validation.png`, `drivers_by_call_type.png` and `shap_missed_collection.png`; copy updated versions into its folder.
+  - The portfolio uses `validation.png`, `drivers_by_call_type.png`, `shap_missed_collection.png` and `dumpy.png` (a copy of `dumpy_small.png`); copy updated versions into its folder.
 - **Check the portfolio:** `quarto render projects/knowledge-graph-agent/index.qmd` from `/home/zaccosenza/code/portfolio`. Diagrams there use Quarto `{mermaid}` blocks; in the README they use GitHub `mermaid` blocks.
 - **Wording:** describe drivers as causes, as the chat does, and keep the limitations honest: SHAP associations, a small self-written eval, one weather station, history-dominated predictions.
 - **Links:** live site https://trash-chat.fly.dev (PIN required), code https://github.com/ZacharyCosenza/project-trash.

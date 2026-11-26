@@ -98,6 +98,37 @@ flowchart LR
 
 The refresh writes the final tables, and the chat reads only those. Both read the same `conf/`. Setting `--env fly` (kedro) or `CONF_ENV=fly` (chat) swaps local `data/` paths for `s3://trash-data/...`.
 
+### Configuration
+
+All configuration is in `conf/`, read by both the refresh and the chat. `src/chat/conf.py` builds kedro's config loader with the same arguments as `src/insights/settings.py`, so the chat reads the catalog and parameters exactly as kedro does.
+
+| File | Holds |
+|---|---|
+| `conf/base/globals.yml` | Where each layer and the logs live (local paths) |
+| `conf/base/catalog.yml` | Every dataset, in flow order: raw, intermediate, model, final |
+| `conf/base/parameters_insights.yml` | The refresh: data window and sources, places, blocks, calendar, metrics with readable names, model features and roles, `block_model`, `xgb`, `validation`, `driver_rules` |
+| `conf/base/parameters_chat.yml` | The chat: agent and grader models, answer format, logs, tool defaults, peer levels, web page settings |
+| `conf/fly/` | Fly overrides: every layer and the logs in the Tigris bucket, `xgb.nthread: 2` |
+| `conf/local/` (gitignored) | Local secrets: keys file path, PIN, Tigris and cron credentials |
+
+| Environment | Selected by | Data in |
+|---|---|---|
+| Local | Default | `data/01_raw` … `data/04_final`, `logs/` |
+| Fly | `kedro run --env fly`, or `CONF_ENV=fly` for the chat | `s3://$BUCKET_NAME/...` |
+
+`${env:NAME}` in conf reads an environment variable (a resolver in `src/insights/settings.py`), and environments merge softly over `base`, so an environment can override a single nested value.
+
+**Pipeline commands:**
+
+```bash
+.venv/bin/kedro run # raw, intermediate, score, final (the default; needs a trained model)
+.venv/bin/kedro run --pipelines train # retrain on the current inputs
+.venv/bin/kedro run --pipelines validate # held-out-block validation after a model change
+.venv/bin/kedro run --pipelines intermediate,score,final # rebuild without pulling
+.venv/bin/kedro run --pipelines final # republish final tables and business rules only
+sh scripts/nightly.sh # what the refresh machine runs, with the date window and the train and validate checks
+```
+
 ### What happens each night
 
 ```mermaid
@@ -416,3 +447,5 @@ To find leftovers after any change, list the bucket and compare it with the cata
 | Conversations | Each browser gets a thread cookie. The last 6 turns are kept in memory; Reset starts a new thread, and a restart clears every thread |
 | Concurrency | Several visitors can chat at once; two questions sent together finished in about 8 s each |
 | Idle stop | The app exits after 10 minutes with no requests or open streams, and Fly starts it on the next visit (`auto_start_machines` in `fly.toml`) |
+| Charts and maps | At most one per answer, in a card under the bubble, drawn by `static/visuals.js` from a spec the server builds ([AGENTIC.md](AGENTIC.md) section 6). Maps fetch the district outlines once from `GET /api/shapes`, which needs the PIN cookie and is cached for a day. The chat refuses to start if `final_district_shapes` is missing, so a refresh that publishes it must run before a chat deploy that needs it |
+| Mascot | Dumpy answers from a speech bubble and wiggles while he works, with NYC status lines. His image is `src/chat/web/static/dumpy.png`, a transparent, resized copy of `docs/images/dumpy.png`, because `docs/` isn't copied into the image |

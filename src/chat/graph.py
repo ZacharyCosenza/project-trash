@@ -7,6 +7,7 @@ are tables, not graph nodes; a site belongs to its block (or to its district whe
 311 trash call types), drivers (each a factor of the block model, linked to KPIs by its SHAP values) and components (parts of a
 driver ratio, measured on blocks and summed upward).
 """
+import json
 from pathlib import Path
 
 import networkx as nx
@@ -172,3 +173,10 @@ DATA_START, DATA_END = (pd.Timestamp(d) for d in META["data_window"])
 DAYS = pd.date_range(DATA_START, DATA_END)
 SITE_START, SITE_END = (pd.Timestamp(d) for d in META["site_calls_window"])
 BLOCK_START, BLOCK_END = (pd.Timestamp(d) for d in META["block_calls_window"])
+
+# District outlines for the page's maps, served by the web app with each district's name.
+SHAPES = json.loads(CATALOG.load("final_district_shapes"))
+_outlined = {f["properties"]["place_id"] for f in SHAPES["features"]}
+assert not set(nodes_of("District")) - _outlined, f"districts with no outline: {sorted(set(nodes_of('District')) - _outlined)}; re-run kedro run"
+for f in SHAPES["features"]:
+    f["properties"]["name"] = NAME_OF[f["properties"]["place_id"]]

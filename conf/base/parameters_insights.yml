@@ -35,6 +35,7 @@ kg_tables:
     - {date: "2025-04-01", scope_type: City, place_id: NYC, kind: data, description: "311 Residential Disposal descriptors changed: 'Waste Not Separated' and 'Bin Not Used' added"}
   site_calls_days: 28  # request-level calls published for the chat: the last N days of the window
   block_calls_days: 91  # block-day counts published for the chat: 13 weeks, enough for a rolling month against the month before
+  district_shape_simplify_deg: 0.0006  # district outlines for the chat's maps, simplified to about 60 KB (about 50 m of detail)
 
 # Tax blocks (PLUTO bbl // 10000): the level below districts that the model scores. A block's district is the most common
 # community district among its lots; its neighbourhood is the 150 m grid cell of its centre and the 3x3 cells around it.

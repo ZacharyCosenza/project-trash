@@ -6,6 +6,7 @@ address, or its rounded location when there is no address. District components a
 long format (metric_id, place_id, period, value) at district or city level; block counts are a separate block-day table.
 """
 import io
+import json
 
 import geopandas as gpd
 import numpy as np
@@ -81,6 +82,20 @@ def districts(raw_districts, places):
     d["district_id"] = d.cd.map(lambda cd: _district_id(cd, places))
     d["area_km2"] = d.to_crs(2263).area * 0.09290304 / 1e6
     return d.sort_values("cd").reset_index(drop=True)
+
+
+def _round(coords):
+    return [_round(c) for c in coords] if isinstance(coords[0], list) else [round(coords[0], 4), round(coords[1], 4)]
+
+
+def district_shapes(districts, kg_tables):
+    """The 59 district outlines for the chat's maps: simplified GeoJSON with each district's place_id, coordinates to 4 decimals."""
+    d = districts[["district_id", "geometry"]].rename(columns={"district_id": "place_id"})
+    d["geometry"] = d.geometry.simplify(kg_tables["district_shape_simplify_deg"], preserve_topology=True)
+    shapes = json.loads(d.to_json(drop_id=True))
+    for f in shapes["features"]:
+        f["geometry"]["coordinates"] = _round(f["geometry"]["coordinates"])
+    return json.dumps(shapes, separators=(",", ":"))
 
 
 def place_table(districts, kg_blocks, places):

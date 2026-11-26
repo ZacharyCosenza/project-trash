@@ -71,6 +71,7 @@ def run_item(item, verbose=False, history=None):
     return r, {
         "q": item["q"],
         "skill": first_skill(r["trace"]),
+        "visual": next((t["input"].get("kind") for t in r["trace"] if t.get("visual") and isinstance(t["input"], dict)), "none"),
         "tool_calls": [{"tool": t["tool"], "input": t["input"], "output": t["output"][:MAX_LOGGED]} for t in r["trace"]],
         "tool_errors": sum(t["output"].startswith('{"error"') for t in r["trace"]),
         "tool_failures": sum('"tool failed' in t["output"] for t in r["trace"]),
@@ -120,19 +121,21 @@ def main():
             for k in range(1, n_repeats + 1):
                 r, run = run_item(item)
                 grade = grade_run(item, r)
-                log["results"].append({"set": name, "n": i, "repeat": k, **run, "grade": grade, "skill_ok": run["skill"] in item.get("skills", [])})
+                visual_ok = run["visual"] in item["visual"] if "visual" in item else None
+                log["results"].append({"set": name, "n": i, "repeat": k, **run, "grade": grade, "skill_ok": run["skill"] in item.get("skills", []), "visual_ok": visual_ok})
                 path.write_text(json.dumps(log, indent=2, ensure_ascii=False))
-                print(f"{grade['verdict'].upper():5} Q{i} {item['q']}  [skill {run['skill']}{'' if run['skill'] in item.get('skills', []) else ' (expected ' + '/'.join(item.get('skills', [])) + ')'}, {len(run['tool_calls'])} calls, {run['tool_errors']} errors, ${run['cost']:.3f}]")
+                print(f"{grade['verdict'].upper():5} Q{i} {item['q']}  [skill {run['skill']}{'' if run['skill'] in item.get('skills', []) else ' (expected ' + '/'.join(item.get('skills', [])) + ')'}, {len(run['tool_calls'])} calls, {run['tool_errors']} errors, visual {run['visual']}{'' if visual_ok is not False else ' (expected ' + '/'.join(item['visual']) + ')'}, ${run['cost']:.3f}]")
                 print(f"      {run['answer']}")
                 print(f"      -> {grade.get('failure_category')}: {grade['reason']}")
     res = log["results"]
     log["summary"] = {"passed": sum(r["grade"]["verdict"] == "pass" for r in res), "total": len(res), "skill_ok": sum(r["skill_ok"] for r in res),
+                      "visual_ok": sum(r.get("visual_ok") is True for r in res), "visual_checked": sum(r.get("visual_ok") is not None for r in res),
                       "tool_errors": sum(r["tool_errors"] for r in res), "tool_failures": sum(r["tool_failures"] for r in res),
                       "agent_cost": round(sum(r["cost"] for r in res), 3), "grader_cost": round(sum(r["grade"]["grader_cost"] for r in res), 3),
                       "failure_categories": {c: sum(r["grade"].get("failure_category") == c for r in res) for c in {r["grade"].get("failure_category") for r in res if r["grade"]["verdict"] != "pass"}}}
     path.write_text(json.dumps(log, indent=2, ensure_ascii=False))
     s = log["summary"]
-    print(f"\n{s['passed']}/{s['total']} passed, skill routing {s['skill_ok']}/{s['total']}, tool errors {s['tool_errors']} (failures {s['tool_failures']}), agent ${s['agent_cost']} + grader ${s['grader_cost']}\nlog: {path}")
+    print(f"\n{s['passed']}/{s['total']} passed, skill routing {s['skill_ok']}/{s['total']}, visuals {s['visual_ok']}/{s['visual_checked']}, tool errors {s['tool_errors']} (failures {s['tool_failures']}), agent ${s['agent_cost']} + grader ${s['grader_cost']}\nlog: {path}")
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ def create_pipeline(**kwargs) -> Pipeline:
     aggregates = [
         node(A.calendar_days, ["params:calendar", WINDOW, "params:kg_tables"], "int_calendar_days", name="calendar_days"),
         node(A.districts, ["raw_districts", "params:places"], "int_districts", name="districts"),
+        node(A.district_shapes, ["int_districts", "params:kg_tables"], "int_district_shapes", name="district_shapes"),
         node(B.block_table, ["raw_pluto", "raw_restaurants", "raw_baskets", "params:places", "params:blocks"], "int_blocks", name="block_table"),
         node(B.address_table, ["raw_pluto", "int_blocks"], "int_addresses", name="address_table"),
         node(A.place_table, ["int_districts", "int_blocks", "params:places"], "int_places", name="place_table"),

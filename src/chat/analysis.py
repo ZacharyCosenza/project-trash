@@ -1,4 +1,5 @@
-"""Calculations behind the tools: rolling windows, comparisons with the window before, peers and rankings. The model layer is in model_view.py.
+"""Calculations behind the tools: rolling windows, comparisons with the window before, series over time, peers and rankings. The model
+layer is in model_view.py.
 
 A window is a rolling week (7 days) or month (28 days) ending on the current day, or on an end date for a dated question.
 Every comparison is against the window of the same length just before it. Results are numbers only; nothing is classed as a problem.
@@ -9,15 +10,59 @@ import numpy as np
 import pandas as pd
 
 from . import store
-from .graph import DATA_END, DATA_START, KPIS, LEVELS, NAME_OF, SETTINGS, TYPE_OF, ancestor, under
+from .graph import (BLOCK_START, DATA_END, DATA_START, KPIS, LEVELS, METRIC, NAME_OF, SETTINGS, SITE_START, TYPE_OF, ancestor, is_block, is_site,
+                    under)
 from .store import NotReportable, kpi_rate_per_1k, per_day, value
 
 PERIODS = {"week": 7, "month": 28}
 PEER_PARENT = SETTINGS["analysis"]["peer_level_parent"]
+GRAINS = {"day": "D", "week": "W-SUN", "month": "M", "quarter": "Q", "year": "Y"}
 
 
 def clean(x, digits=3):
     return None if x is None or (isinstance(x, float) and (np.isnan(x) or np.isinf(x))) else round(float(x), digits)
+
+
+def series(metric, place_id, start=None, end=None, grain="month"):
+    """A KPI or driver over time for one place, block or site, summed (or averaged) by day, week (Monday to Sunday), month, quarter or year:
+    what get_metric_series returns and the trend chart draws. A block or site asking for a district driver gets its district's values, and
+    a window starting before a block's or site's coverage starts at it; both say so in note."""
+    spec = METRIC[metric]
+    note = None
+    if (is_site(place_id) or is_block(place_id)) and metric not in KPIS and spec["measured_on"] == "District":
+        d = ancestor(place_id, "District")
+        place_id, note = d, f"{metric} is measured by district: these are {NAME_OF[d]}'s values"
+    s, e = pd.Timestamp(start or DATA_START), min(pd.Timestamp(end or DATA_END), DATA_END)
+    if is_site(place_id) and s < SITE_START:
+        s, note = SITE_START, f"request-level calls for an address start {SITE_START.date()}"
+    if is_block(place_id) and metric in KPIS and s < BLOCK_START:
+        s, note = BLOCK_START, f"block counts start {BLOCK_START.date()}"
+    freq = GRAINS.get(grain)
+    if not freq:
+        raise ValueError(f"grain must be {', '.join(GRAINS)}")
+    out = {"place_id": place_id, "metric": metric, "window": [str(s.date()), str(e.date())]}
+    if spec["time_grain"] == "static":
+        return {**out, "value": clean(value(metric, place_id, s, e)[0]), "note": "static driver: one value for the whole window"}
+    if spec["time_grain"] == "month":
+        ser = {str(q): clean(value(metric, place_id, q.start_time, min(q.end_time.normalize(), e))[0], 2) for q in pd.period_range(s, e, freq="M")}
+        return {**out, "grain": "month", "series": ser, **({"note": note} if note else {})}
+    d = (store.kpi_daily(metric, place_id) if metric in KPIS else store.driver_daily(metric, place_id)).loc[s:e]
+    how = "mean" if spec.get("rollup") == "mean" or spec.get("time_rollup") == "mean" else "max" if spec.get("time_rollup") == "max" else "sum"
+    ser = getattr(d.groupby(d.index.to_period(freq)), how)()
+    label = (lambda q: str(q.start_time.date())) if grain == "week" else str
+    out.update({"grain": grain, "aggregation": how, "series": {label(k): clean(v, 2) for k, v in ser.items()}})
+    partial = [label(q) for q in ser.index if q.start_time < s or q.end_time.normalize() > e]
+    if partial:
+        out["partial_periods"] = partial
+    if metric in KPIS and spec.get("guidance"):
+        out["how_to_read"] = spec["guidance"]
+    if note:
+        out["note"] = note
+    if metric not in KPIS:
+        owner = store.members(place_id, spec["measured_on"])[1]
+        if owner != place_id:
+            out["inherited_from"] = owner
+    return out
 
 
 def window(end=None, period="month"):

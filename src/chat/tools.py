@@ -13,6 +13,7 @@ import pandas as pd
 from . import analysis as A
 from . import model_view as MV
 from . import store
+from . import visuals as V
 from .names import display, internal
 from .graph import (PARAMS, CATALOG, BLOCKS, BLOCK_END, BLOCK_START, DATA_END, DATA_START, DRIVERS, G_place, HERE, KPIS, LEVELS, METRIC, NAME_OF, SETTINGS, SITE_END,
                     SITE_START, SITES, TYPE_OF, ancestor, is_block, is_site, path_up, under)
@@ -94,7 +95,8 @@ def _load_skills():
         meta = dict(line.split(": ", 1) for line in head.strip().splitlines())
         skills[meta["name"]] = {"description": meta["description"], "body": body.strip().replace("{data_end}", str(DATA_END.date())).replace("{data_start}", str(DATA_START.date()))
                                 .replace("{next_start}", MV.META["periods"]["next"][0]).replace("{next_end}", MV.META["periods"]["next"][1])
-                                .replace("{month_start}", MV.META["periods"]["month"][0]).replace("{month_end}", MV.META["periods"]["month"][1])}
+                                .replace("{month_start}", MV.META["periods"]["month"][0]).replace("{month_end}", MV.META["periods"]["month"][1])
+                                .replace("{weeks13_start}", str((DATA_END - pd.Timedelta(days=90)).date()))}
     return skills
 
 
@@ -321,37 +323,33 @@ def tool_locate_address(address: str) -> str:
 
 
 def tool_get_metric_series(entity_id: str, metric: str, start_date: str = "", end_date: str = "", grain: str = "month", by_descriptor: bool = False) -> str:
-    """A KPI or driver over time for one place or block, summed (or averaged) by day, month, quarter or year. For KPIs, by_descriptor splits calls by 311 descriptor.
+    """A KPI or driver over time for one place or block, summed (or averaged) by day, week (Monday to Sunday), month, quarter or year. For KPIs, by_descriptor splits calls by 311 descriptor.
 
     Args:
         entity_id: Place id or alias, or a block id (block counts cover the last 13 weeks).
         metric: KPI or driver name.
         start_date: First day (YYYY-MM-DD); default the start of the data.
         end_date: Last day; default the end of the data.
-        grain: day, month, quarter or year.
+        grain: day, week, month, quarter or year.
         by_descriptor: For KPIs only, split counts by 311 descriptor.
     """
     p, err = _place(entity_id)
     if err:
         return err
     metric = internal(metric)
-    note = None
     if metric not in METRIC or METRIC[metric]["kind"] == "component":
         return _error(f"unknown metric '{metric}'", closest=difflib.get_close_matches(metric, [m for m in METRIC if METRIC[m]["kind"] != "component"], n=4, cutoff=0.4))
-    spec = METRIC[metric]
-    if (is_site(p) or is_block(p)) and metric not in KPIS and spec["measured_on"] == "District":
-        d = ancestor(p, "District")
-        p, note = d, f"{metric} is measured by district: these are {NAME_OF[d]}'s values"
-    s, e = pd.Timestamp(start_date or DATA_START), min(pd.Timestamp(end_date or DATA_END), DATA_END)
-    if is_site(p) and s < SITE_START:
-        s, note = SITE_START, f"request-level calls for an address start {SITE_START.date()}"
-    if is_block(p) and metric in KPIS and s < BLOCK_START:
-        s, note = BLOCK_START, f"block counts start {BLOCK_START.date()}"
-    freq = {"day": "D", "month": "M", "quarter": "Q", "year": "Y"}.get(grain)
-    if not freq:
-        return _error("grain must be day, month, quarter or year")
     try:
         if metric in KPIS and by_descriptor:
+            s, e = pd.Timestamp(start_date or DATA_START), min(pd.Timestamp(end_date or DATA_END), DATA_END)
+            note = None
+            if is_site(p) and s < SITE_START:
+                s, note = SITE_START, f"request-level calls for an address start {SITE_START.date()}"
+            if is_block(p) and s < BLOCK_START:
+                s, note = BLOCK_START, f"block counts start {BLOCK_START.date()}"
+            freq = A.GRAINS.get(grain)
+            if not freq:
+                return _error(f"grain must be {', '.join(A.GRAINS)}")
             if is_site(p) or is_block(p):
                 c = store.place_calls(p, metric, max(s, SITE_START), e)
                 t = c.groupby([c.day.dt.to_period(freq).astype(str), "descriptor"]).size().unstack(fill_value=0)
@@ -361,29 +359,9 @@ def tool_get_metric_series(entity_id: str, metric: str, start_date: str = "", en
                     d = d[d.district.isin(set(store.members(p, "District")[0]))]
                 t = d.groupby([d.day.dt.to_period(freq).astype(str), "descriptor"]).n.sum().unstack(fill_value=0)
             return _json({"place": _label(p), "metric": metric, "grain": grain, "series": t.to_dict(orient="index"), **({"note": note} if note else {})})
-        if spec["time_grain"] == "static":
-            return _json({"place": _label(p), "metric": metric, "value": A.clean(store.value(metric, p, s, e)[0]), "note": "static driver: one value for the whole window"})
-        if spec["time_grain"] == "month":
-            periods = [q for q in pd.period_range(s, e, freq="M")]
-            ser = {str(q): A.clean(store.value(metric, p, q.start_time, min(q.end_time.normalize(), e))[0], 2) for q in periods}
-            return _json({"place": _label(p), "metric": metric, "grain": "month", "series": ser, **({"note": note} if note else {})})
-        d = (store.kpi_daily(metric, p) if metric in KPIS else store.driver_daily(metric, p)).loc[s:e]
-        how = "mean" if spec.get("rollup") == "mean" or spec.get("time_rollup") == "mean" else "max" if spec.get("time_rollup") == "max" else "sum"
-        ser = getattr(d.groupby(d.index.to_period(freq)), how)()
-        partial = [str(q) for q in ser.index if q.start_time < s or q.end_time.normalize() > e]
-        out = {"place": _label(p), "metric": metric, "grain": grain, "aggregation": how, "series": {str(k): A.clean(v, 2) for k, v in ser.items()}}
-        if partial:
-            out["partial_periods"] = partial
-        if metric in KPIS and spec.get("guidance"):
-            out["how_to_read"] = spec["guidance"]
-        if note:
-            out["note"] = note
-        if metric not in KPIS:
-            owner = store.members(p, spec["measured_on"])[1]
-            if owner != p:
-                out["inherited_from"] = owner
-        return _json(out)
-    except NotReportable as e2:
+        out = A.series(metric, p, start_date or None, end_date or None, grain)
+        return _json({"place": _label(out.pop("place_id")), **{k: v for k, v in out.items() if k != "window"}})
+    except (ValueError, NotReportable) as e2:
         return _error(str(e2))
 
 
@@ -636,6 +614,92 @@ def tool_list_context_events(entity_id: str, start_date: str = "", end_date: str
     keep = (ctx.date >= s) & (ctx.date <= e) & ((ctx.scope_type == "City") | (ctx.place_id == district))
     rows = [{"date": str(r.date.date()), "kind": r.kind, "description": r.description, "applies_to": r.place_id} for r in ctx[keep].itertuples()]
     return _json({"place": _label(p), "window": [str(s.date()), str(e.date())], "events": rows})
+
+
+def tool_show_visual(kind: str, kpi: str = "", metric: str = "", entity_ids: str = "", view: str = "level", direction: str = "raising", level: str = "District",
+                     scope: str = "NYC", by: str = "rate", order: str = "highest", period: str = "month", start_date: str = "", end_date: str = "",
+                     grain: str = "month") -> str:
+    """Show one chart under the answer, drawn from the data (never from numbers you write). Use it only where your skill says to, at most once per answer, in the
+    same turn as the tool whose result it shows. Never mention or describe the chart in the answer.
+
+    Args:
+        kind: trend (one KPI or driver over time for 1 to 3 places), reasons (what raises or lowers a KPI for one place or block), ranking (the top 5 places
+            or blocks, with the one the answer names highlighted), place_map (where a place, block or address is), blocks_map (the top 5 blocks in one
+            district on a map, by chance or count) or districts_map (the districts of a borough or the city shaded by rate, or by driver).
+        kpi: KPI name, for reasons and ranking.
+        metric: For trend, the KPI or driver; for ranking or districts_map by driver, the driver.
+        entity_ids: Comma-separated place, block or site ids. trend: 1 to 3 places. reasons and place_map: the one place, block or address. ranking,
+            blocks_map and districts_map: the one the answer names (optional).
+        view: reasons only: level (why it is high or low now), change (why it rose or fell), next (why likely in the next 28 days) or next_change (next 28 days
+            against the last 4 weeks).
+        direction: reasons only: raising (high, worst, likely, rising) or lowering (low, best, falling), matching the question.
+        level: ranking only: District, Borough or Block.
+        scope: ranking and maps: the place to rank or map inside (default NYC); a district for blocks_map, a borough or NYC for districts_map.
+        by: ranking: rate, count, change, chance (blocks in the next 28 days) or driver (where a driver raises calls most). blocks_map: chance or count.
+            districts_map: rate or driver.
+        order: ranking only: highest (default) or lowest.
+        period: week or month (default) for reasons and ranking; for ranking by driver, month or next.
+        start_date: trend only: first day (YYYY-MM-DD); default the start of the data.
+        end_date: trend: last day; reasons and ranking: the end of a dated window.
+        grain: trend only: day, week, month (default), quarter or year.
+    """
+    ids = []
+    for e in [x for x in entity_ids.split(",") if x.strip()]:
+        p, err = _place(e)
+        if err:
+            return err
+        ids.append(p)
+    try:
+        if kind == "trend":
+            m = internal(metric or kpi)
+            spec = V.build("trend", metric=m, place_ids=ids, start=start_date or None, end=end_date or None, grain=grain)
+        elif kind == "reasons":
+            k, err = _kpi(kpi)
+            if err:
+                return err
+            if len(ids) != 1:
+                return _json({"not_shown": "reasons needs exactly one place or block in entity_ids"})
+            spec = V.build("reasons", place_id=ids[0], kpi=k, view=view, direction=direction, period=period, end_date=end_date or None)
+        elif kind == "ranking":
+            root, err = _place(scope)
+            if err:
+                return err
+            k = None
+            if kpi and kpi != "all":
+                k, err = _kpi(kpi)
+                if err:
+                    return err
+            driver = internal(metric) if by == "driver" else ""
+            if by == "driver" and (is_block(root) or is_site(root)):
+                root = ancestor(root, "District")
+            spec = V.build("ranking", kpi="all" if kpi == "all" else (k or ""), level=level, scope=root, by=by, order=order, period=period,
+                           end_date=end_date or None, highlight=ids[0] if ids else "", driver=driver)
+        elif kind == "place_map":
+            if len(ids) != 1:
+                return _json({"not_shown": "place_map needs exactly one place, block or address in entity_ids"})
+            spec = V.build("place_map", place_id=ids[0])
+        elif kind in ("blocks_map", "districts_map"):
+            root, err = _place(scope)
+            if err:
+                return err
+            if is_block(root) or is_site(root):
+                root = ancestor(root, "District")
+            k = None
+            if kpi:
+                k, err = _kpi(kpi)
+                if err:
+                    return err
+            if kind == "blocks_map":
+                spec = V.build("blocks_map", kpi=k or "", scope=root, by=by if by in ("chance", "count") else "chance", highlight=ids[0] if ids else "",
+                               period=period, end_date=end_date or None)
+            else:
+                spec = V.build("districts_map", kpi=k or "", scope=root, by=by if by in ("rate", "driver") else "rate", highlight=ids[0] if ids else "",
+                               driver=internal(metric) if metric else "", period=period, end_date=end_date or None)
+        else:
+            return _json({"not_shown": "kind must be trend, reasons, ranking, place_map, blocks_map or districts_map"})
+    except (V.NotShown, ValueError, NotReportable) as e2:
+        return _json({"not_shown": str(e2)})
+    return _json({"visual": spec, "shown": V.summary(spec)})
 
 
 TOOLS = [f for name, f in sorted(globals().items()) if name.startswith("tool_") and callable(f)]

@@ -21,6 +21,7 @@ MAX_SENTENCES = FORMAT["max_sentences"]
 
 RULES = f"""You answer questions about NYC 311 trash complaints using tools over a knowledge graph: places (city, borough and community district), blocks (tax blocks inside a district, each with its chance of at least one call of each type in the next 28 days and the conditions behind it), and sites (addresses with 311 trash requests, whose request-level calls cover only the last 28 days), six KPIs (Dirty condition, Illegal dumping, Missed collection, Residential disposal, Litter basket, Commercial waste) and the drivers that raise or lower them.
 - Call load_skill first with the best-matching skill below, then follow it.
+- Visuals: call show_visual only where your skill's Visual line says to, at most once per answer, in the same turn as the data tool it matches (it takes the same ids). Never mention or describe it: the answer must stand on its own.
 - Write names in plain lowercase within the sentence (small-building share, vacant or industrial land, DSNY holidays), never in quotation marks and never as snake_case ids. Name districts by their neighbourhoods (Throgs Neck, Co-op City) and blocks by their streets (the Malcolm X Blvd and Halsey St block in Bedford-Stuyvesant).
 - Use only numbers and facts from tool results. Look up place ids with find_entities, blocks with find_entities (entity_type Block, by street) and street addresses with locate_address (it gives a block id and site ids the other tools accept). Never state a count for an address from before its recent window.
 - Data covers {DATA_START.date()} to {DATA_END.date()}; the current day is {DATA_END.date()}. Comparisons use a rolling week (the 7 days ending on the current day, against the 7 days before) or a rolling month (the 28 days ending on the current day, against the 28 days before). "This week" means the rolling week; "recently", "this month" or no period means the rolling month. Never compare against a year or a year-long baseline.
@@ -61,7 +62,15 @@ def traced(f, trace):
             result = f(*args, **kwargs)
         except Exception as e:  # a tool bug must reach the log, not end the run
             result = json.dumps({"error": f"tool failed: {type(e).__name__}: {e}"})
-        trace.append({"tool": visible_name(f), "input": kwargs or list(args), "output": result, "ms": round((time.perf_counter() - started) * 1000)})
+        visual = None
+        if visible_name(f) == "show_visual" and result.startswith('{"visual"'):
+            payload = json.loads(result)
+            if any(t.get("visual") for t in trace):
+                result = json.dumps({"not_shown": "one visual per answer, and one is already shown"})
+            else:
+                visual, result = payload["visual"], json.dumps({"shown": payload["shown"]}, ensure_ascii=False)
+        trace.append({"tool": visible_name(f), "input": kwargs or list(args), "output": result, "ms": round((time.perf_counter() - started) * 1000),
+                      **({"visual": visual} if visual else {})})
         if TRACER.enabled:
             TRACER.tool(visible_name(f), {k: v for k, v in kwargs.items() if k not in defaults or defaults[k] != v}, result)
         return result
@@ -86,6 +95,7 @@ STYLE = f"""House style:
 - What lies ahead is a chance of a call (for a block) or blocks expected to get a call (for a place); never the word risk.
 - What drives a KPI in general: for each factor, say whether more of it means more or fewer calls.
 - Never mention a model, predictions, attribution or a typical volume; never write snake_case ids.
+- Never refer to a chart, graph, map or anything shown under the answer.
 - Describe how a condition changed only as the tool's value_change says (a higher mean high is warmer, never colder).
 - Keep each number exactly as the tool results give it (changes as percentages); add no facts, reasons or day-level details that the draft or tool results don't state.
 - Keep every fact in the draft that answers the question (places, counts, sizes, directions, dates, what happened next); change or remove only what this style forbids."""
@@ -107,16 +117,17 @@ def render_history(history):
 
 
 TOOL_STATUS = {
-    "load_skill": "Choosing an approach", "find_entities": "Finding the place", "locate_address": "Finding the address",
-    "get_entity": "Looking up the place", "find_metrics": "Matching the question", "describe_metric": "Reading definitions",
-    "describe_schema": "Reading definitions", "compare_kpi": "Comparing periods", "rank_entities_by_change": "Ranking places",
-    "get_metric_series": "Reading the trend", "diagnose_entity": "Working out the drivers", "list_drivers": "Checking the drivers",
-    "get_forecast": "Looking at the next 28 days", "rank_blocks_by_chance": "Finding the likeliest blocks", "list_requests": "Reading requests", "list_context_events": "Checking holidays and weather",
+    "load_skill": "Figurin' out the angle", "find_entities": "Lookin' up the neighbourhood", "locate_address": "Findin' the address, no GPS",
+    "get_entity": "Casin' the block", "find_metrics": "Translatin' from New Yorker", "describe_metric": "Readin' the fine print",
+    "describe_schema": "Readin' the fine print", "compare_kpi": "Stackin' it up against before", "rank_entities_by_change": "Rankin' the neighbourhoods",
+    "get_metric_series": "Checkin' the trend", "diagnose_entity": "Figurin' out what's goin' on", "list_drivers": "Seein' what's pushin' it",
+    "get_forecast": "Eyeballin' the next 28 days", "rank_blocks_by_chance": "Findin' the likeliest blocks", "list_requests": "Readin' the complaints",
+    "list_context_events": "Checkin' holidays and the weather", "show_visual": "Sketchin' it on a napkin",
 }
 
 
 def _edit_prompt(question, draft, trace):
-    results = "\n".join(f"{t['tool']}({json.dumps(t['input'])}) -> {t['output'][:FORMAT['repair_max_tool_chars']]}" for t in trace if t["tool"] != "load_skill")
+    results = "\n".join(f"{t['tool']}({json.dumps(t['input'])}) -> {t['output'][:FORMAT['repair_max_tool_chars']]}" for t in trace if t["tool"] not in ("load_skill", "show_visual"))
     return [{"role": "user", "content": (
         f"Question: {question}\n\nTool results:\n{results}\n\nDraft answer:\n{draft}\n\n"
         f"{STYLE}\n\nEdit the draft to follow the house style, keeping only what answers the question, with percentages in plain words.")}]
@@ -163,7 +174,7 @@ def ask_stream(question, history=None):
         for block in message.content:
             if block.type == "tool_use":
                 calls.append((block.name, block.input))
-                yield {"type": "status", "text": TOOL_STATUS.get(block.name, "Working")}
+                yield {"type": "status", "text": TOOL_STATUS.get(block.name, "Workin' on it")}
     draft = None if last.stop_reason == "refusal" else ("\n".join(b.text for b in last.content if b.type == "text").strip() or None)
     answer = "(no answer)"
     if draft:
@@ -182,9 +193,12 @@ def ask_stream(question, history=None):
             yield {"type": "replace", "text": answer}
     else:
         yield {"type": "text", "delta": answer}
+    visual = next((t["visual"] for t in trace if t.get("visual")), None) if draft else None
+    if visual:
+        yield {"type": "visual", "spec": visual}
     cost = (tin * PRICE_IN + tout * PRICE_OUT) / 1e6
     yield {"type": "done", "result": {"answer": answer, "draft_answer": draft, "calls": calls, "cost": cost, "tokens": {"in": tin, "out": tout},
-                                      "trace": trace, "stop_reason": last.stop_reason}}
+                                      "trace": trace, "visual": visual, "stop_reason": last.stop_reason}}
 
 
 def ask(question, history=None, verbose=True):

@@ -1,12 +1,13 @@
-# Data science reference: data, targets and features
+# Data science reference: data, knowledge graph, targets and features
 
-The rules behind the block model's data, target and features, and the business rules that decide which effects the chat may cite. Rules live in [conf/base/parameters_insights.yml](../conf/base/parameters_insights.yml); the code that applies them is in `src/insights/pipelines/`. Counts below are from the local build, with data through 2026-11-15.
+This document covers the data behind the block model, the knowledge graph built from it, and the model's target and features. It also covers the business rules that decide which effects the chat may cite. Rules live in [conf/base/parameters_insights.yml](../conf/base/parameters_insights.yml); the code that applies them is in `src/insights/pipelines/`. Counts below are from the local build, with data through 2026-11-15.
 
 | Section | Covers |
 |---|---|
-| [1. Data](#1-data) | Sources, how current each one is, schemas, the date windows, and how records are placed on blocks and districts |
-| [2. Target variable rules](#2-target-variable-rules) | What the target is, how it is built, and its known quirks |
-| [3. Feature rules](#3-feature-rules) | How every feature is built and timed, how effects are measured, and which effects may be surfaced |
+| [1. Data](#1-data) | Sources, how current each one is, calendar rules, the date windows, schemas, and how records are placed on blocks and districts |
+| [2. Knowledge graph](#2-knowledge-graph) | Places, KPIs, drivers and components, naming, how the tables are built, and the published tables |
+| [3. Target variable rules](#3-target-variable-rules) | What the target is, how it is built, and its known quirks |
+| [4. Feature rules](#4-feature-rules) | How every feature is built and timed, how effects are measured, driver links and SHAP, and which effects may be surfaced |
 
 ## 1. Data
 
@@ -28,6 +29,42 @@ Every source is pulled in full on each nightly refresh. NYC Open Data sources co
 
 PLUTO, restaurants and baskets are snapshots: the current state is applied to every week, so block traits don't change over time in the model.
 
+```mermaid
+flowchart LR
+  subgraph open["NYC Open Data"]
+    C311["311 service requests<br/>erm2-nwe9"]
+    PLUTO["PLUTO tax lots<br/>64uk-42ks"]
+    REST["Restaurant inspections<br/>43nn-pn8j"]
+    BASK["Litter baskets<br/>8znf-7b2c"]
+    TON["DSNY monthly tonnage<br/>ebb7-mvp5"]
+    PERM["DOB NOW permits<br/>rbx6-tga4"]
+    CD["Community districts<br/>5crt-au7u"]
+  end
+  WX["Open-Meteo archive<br/>Central Park, daily"]
+  CAL["Calendar rules<br/>(conf)"]
+
+  C311 --> KPI["KPIs, block counts,<br/>request-level calls"]
+  PLUTO --> BLK["Blocks and addresses<br/>(tax lots by bbl)"]
+  CD --> PLACE["District names"]
+  REST & BASK --> STATIC["Block traits<br/>(by bbl or nearest lot)"]
+  PERM --> BDRV["Block permits<br/>(by bbl)"]
+  TON --> DDRV["District tonnage<br/>(monthly)"]
+  WX & CAL --> CDRV["City drivers<br/>(weather, holidays, ASP, moving days)"]
+```
+
+### Calendar rules
+
+The calendar (`calendar` in `parameters_insights.yml`) is written as rules, so it works for any year:
+
+| Kind | Written as | Example |
+|---|---|---|
+| Fixed | Month and day, optionally moved off a weekend (`observed`) | 07-04 |
+| Floating | Nth weekday of a month | 4th Thursday of November |
+| Easter-based | Offset from Easter | Good Friday |
+| Lunar and other religious days | A dated list, extended each year | Eid, Passover, Lunar New Year, Diwali |
+
+DSNY holidays are the no-collection days (New Year, Memorial Day, July 4, Labor Day, Thanksgiving, Christmas). ASP days are weekdays with alternate side parking suspended that aren't DSNY holidays. Moving days are the last 2 and first 3 days of each month.
+
 ### Date windows
 
 | Window | Rule | Why |
@@ -40,6 +77,8 @@ PLUTO, restaurants and baskets are snapshots: the current state is applied to ev
 | Block counts | The last 91 days (`kg_tables.block_calls_days`) | Block-level counts for the chat; districts keep the whole window |
 | Request-level calls | The last 28 days (`kg_tables.site_calls_days`) | Address-level detail is kept for the recent window only |
 | Calendar horizon | 35 days past the data end (`kg_tables.calendar_horizon_days`) | Holidays, ASP days and moving days are known for the whole next period |
+| Chat comparisons | A rolling week (7 days) or month (28 days) ending on the latest day, against the window of the same length just before. A dated question moves the end date | There is no year-long baseline anywhere |
+| Whole weeks | Comparison windows are whole multiples of 7 days | Filing follows the work week: five KPIs run 21–35% lower on Saturdays, and missed collection runs from 0.44 of average on Monday to 1.34 on Friday. The data ends on a Sunday, so the rolling month lines up with the model's last 4 weeks |
 
 ### Schemas
 
@@ -65,7 +104,7 @@ PLUTO, restaurants and baskets are snapshots: the current state is applied to ev
 | `name`, `streets` | Its two most common streets (from lot addresses), and every street on it for search |
 | `lat`, `lon`, `cell` | Centroid of its lots, and its 150 m grid cell |
 | Components | `residential_units`, `small_bldg_units`, `lots`, `vacant_industrial_lots`, `restaurant_count`, `litter_basket_count`, `area_km2` (lot area); districts, boroughs and the city sum these |
-| `t_*` | The 25 block traits behind the size and land use features (§3) |
+| `t_*` | The 25 block traits behind the size and land use features (§4) |
 
 **Model inputs** (`int_block_inputs`, a pickle): there is no row-per-feature table. Calls and permits are stored as sorted `entity × weeks + week` keys, so any count over any window is two `searchsorted` lookups. `materialize(inputs, feature_map, block, week, kpi)` builds the float32 feature matrix for any list of rows, and refuses a column order that disagrees with the feature map.
 
@@ -76,7 +115,7 @@ PLUTO, restaurants and baskets are snapshots: the current state is applied to ev
 | `period`, `period_start`, `period_end`, `kpi`, `block_idx` | Where and when |
 | `margin`, `chance` | Log-odds and the chance of at least one call in the 28 days |
 | `had_call`, `calls` | For past periods, whether a call with a tax lot came, and how many |
-| `c_<factor>`, `s_<factor>` | Each shown factor's contribution in chance terms (§3) and whether the rules surface it |
+| `c_<factor>`, `s_<factor>` | Each shown factor's contribution in chance terms (§4) and whether the rules surface it |
 | `v_<feature>` | The value of each rule's feature |
 
 ### Placement rules
@@ -93,7 +132,134 @@ PLUTO, restaurants and baskets are snapshots: the current state is applied to ev
 | Site (address) | The request's block and district | `site_id` is the upper-cased address plus the district, or the location rounded to 4 decimals if there's no address |
 | Address directory | Every PLUTO lot address (857,455) with its block | So any address can be located, with or without requests |
 
-## 2. Target variable rules
+## 2. Knowledge graph
+
+```mermaid
+flowchart LR
+  subgraph places["Places"]
+    direction BT
+    SITE["Site<br/>address of a 311 request"] --> BLOCK["Block<br/>28,737 tax blocks"] --> DIST["District<br/>59 community districts"] --> BORO["Borough<br/>5"] --> CITY["City"]
+  end
+  KPI["KPI<br/>6 call types"]
+  DRV["Driver<br/>13"]
+  COMP["Component<br/>ratio parts"]
+  KPI -- "counted on (by day)" --> DIST
+  KPI -- "counted on, last 13 weeks;<br/>chance of a call, next 28 days" --> BLOCK
+  KPI -.->|request-level, last 28 days| SITE
+  DRV -- "block traits, permits" --> BLOCK
+  DRV -- "tonnage" --> DIST
+  DRV -- "weather and calendar" --> CITY
+  COMP -- "numerator or denominator" --> DRV
+  DRV == "model link: push and direction" ==> KPI
+```
+
+Every node connects to at least one KPI. The graph has four kinds of object:
+
+| Object | What it is | Where it lives |
+|---|---|---|
+| Places | The tree City → Borough → District → Block, with sites (addresses) below blocks | `final_places`, `final_blocks`, `final_sites`, `final_addresses` |
+| Metrics | KPIs, drivers and their components, each measured on one level and grain | `parameters_insights.yml` (metrics) |
+| Model links | Each factor's typical push on each KPI, with its direction (§4) | `final_driver_links` |
+| Bridge | Where and how often each metric is measured, and how it rolls up | The metric definitions below |
+
+### Places
+
+| Level | How many | Holds | Source |
+|---|---|---|---|
+| Site | 9,580 addresses with requests in the last 28 days; 857,455 lot addresses in the directory | Its recent requests: KPI, descriptor, day, repeat flag | 311 `incident_address`, `bbl`, PLUTO addresses |
+| Block | 28,737 | KPI counts by day for the last 13 weeks; traits (units, lots, restaurants, baskets, vacant land, building mix); its chance of a call of each type in the last, current and next 28 days, with each factor's contribution | PLUTO, 311 `bbl`, DOHMH, DSNY, DOB, the model |
+| District | 59 | KPI and repeat counts by day, descriptor counts, refuse tonnage; its blocks added up (components, expected blocks, factor effects) | 311 `community_board`, DSNY, its blocks |
+| Borough | 5 | Nothing of its own; districts roll up into it | |
+| City | 1 | Weather, DSNY holidays, ASP days, moving days | Open-Meteo, calendar rules |
+
+- **Blocks and sites are tables, not graph nodes.** The chat looks up their children with precomputed maps (`src/chat/graph.py`).
+- **Values only roll up.** A ratio rolls up its parts, then divides. A metric is never reported below the level it is measured on.
+- **Block names.** A block is named by its two most common streets, for example "Summit Avenue & Ogden Avenue block". Names can repeat (an intersection has four corners), so each block also has an id such as `BX-02524`.
+
+Placement of records on places is in §1 (Placement rules).
+
+### KPIs
+
+All six are counts of 311 requests, measured by district and day and by block and day, and rolled up by sum; a site has its own counts for the recent window. Their complaint types, descriptors and yearly volumes are in §3. "Worst" and "best" questions rank districts and boroughs by calls per 1,000 residential units, and blocks and addresses by count, over the rolling month.
+
+### Drivers
+
+Every driver is a factor of the block model. "Lever" means DSNY or the City controls it; "context" means it explains a change but can't be pulled. Static drivers don't change within the data, so they set a block's level.
+
+| Driver | Definition | Level | Grain | Roll-up | Source | Lever or context |
+|---|---|---|---|---|---|---|
+| Small-building share | Residential units in 1–9 unit buildings ÷ all residential units | Block | Static | Ratio | PLUTO | Context |
+| Restaurants | Restaurants per 1,000 residential units (the model uses the count on the block) | Block | Static | Ratio | DOHMH | Context |
+| Vacant or industrial land | Vacant or industrial tax lots ÷ all lots | Block | Static | Ratio | PLUTO | Context |
+| Litter baskets | Baskets per km² of lot area (the model uses the count on the block) | Block | Static | Ratio | DSNY | Lever |
+| Refuse tonnage | Refuse tons per residential unit, last published month (about six weeks back) | District | Month | Sum | DSNY | Context |
+| Temperature | Mean daily high at Central Park, previous week (°C) | City | Day | Mean | Open-Meteo | Context |
+| Rainfall | Rainfall at Central Park, previous 4 weeks (mm) | City | Day | Sum | Open-Meteo | Context |
+| Wind | Mean daily maximum wind, previous week (km/h) | City | Day | Mean | Open-Meteo | Context |
+| Snowfall | Snowfall at Central Park, previous week (cm) | City | Day | Sum | Open-Meteo | Context |
+| Moving days | Days on the last 2 or first 3 days of a month, in the first week of the 28 days | City | Day | Sum | Calendar rule | Context |
+| DSNY holidays | No-collection holidays in the 28 days | City | Day | Max | DSNY notices | Lever |
+| ASP suspension days | Weekdays with alternate side parking suspended that aren't DSNY holidays, in the 28 days | City | Day | Max | DOT ASP calendars | Lever |
+| Construction permits | DOB NOW permits issued on the block, previous 13 weeks | Block | Day | Sum | DOB | Context |
+
+### Components
+
+These exist only as parts of a driver ratio, measured on blocks and summed upward.
+
+| Component | Part of |
+|---|---|
+| Small-building units, residential units | Small-building share; residential units are also the denominator for calls per 1,000 units |
+| Restaurant count | Restaurants |
+| Vacant or industrial lots, all lots | Vacant or industrial land |
+| Basket count, lot area | Litter baskets |
+
+### Naming
+
+| Kind | Internal id | Shown as |
+|---|---|---|
+| KPI | `tgt_<name>` | Readable name, e.g. Dirty condition |
+| Model feature | `ft_<name>` | The factor it belongs to, e.g. Snowfall |
+| Driver or group | snake_case id | Readable name, e.g. DSNY holidays, Time of year |
+
+Each id has a `name` in `parameters_insights.yml`. The chat shows only names and accepts names or ids at the tool boundary ([src/chat/names.py](../src/chat/names.py)), so the agent never sees an internal id. The mapping comes from the prefixes, so adding a KPI or feature needs no code change there.
+
+### How the tables are built
+
+```mermaid
+flowchart LR
+  RAW["raw<br/>full pull of every source"] --> AGG["intermediate<br/>blocks, addresses, calls, sites,<br/>block and district counts, descriptors,<br/>tonnage, context events, calendar,<br/>model inputs"]
+  AGG --> TRAIN["train (weekly)<br/>fit, SHAP sample, beeswarms"]
+  AGG --> SCORE["score (nightly)<br/>every block x type x period"]
+  TRAIN --> SCORE
+  AGG --> VAL["validate (manual)<br/>held-out blocks"]
+  SCORE --> FINAL["final<br/>KG tables, block and place scores,<br/>driver links, meta"]
+  TRAIN --> FINAL
+  FINAL --> CHAT["chat<br/>reads final only"]
+```
+
+| Stage | Pipeline | Builds | Writes |
+|---|---|---|---|
+| 1 | `raw` | A full pull of every source in §1 | `raw_*` in `data/01_raw` |
+| 2 | `intermediate` | The KG tables (blocks, address directory, places, calls with block and repeat flag, sites, recent calls, block-day and district-day counts, descriptors, monthly tonnage, context events, calendar), the feature map and the model inputs (sorted call and permit keys, weather, calendar, tonnage, block traits) | `int_*` in `data/02_intermediate` |
+| 3 | `train` | Fit on a 10% sample, a SHAP sample of 40,000 rows per type, beeswarms. Runs on Mondays or when no model exists | `model`, `model_shap_*` in `data/03_model` |
+| 4 | `score` | Chances and factor contributions for every block, type and period (previous month, month, next 28 days) | `model_block_scores` |
+| 5 | `final` | Business rules, block and place scores, place explanations, driver links and meta, plus the KG tables the chat reads | `final_*` in `data/04_final` |
+| — | `validate` | Three held-out-block splits against the baseline; run by hand after a model change | `model_validation_*` |
+
+### Published tables
+
+The chat reads only the final layer. Besides the KG tables copied from `intermediate`, `final` publishes:
+
+| Table | Rows | Holds |
+|---|---|---|
+| `final_block_scores` | 517,266 | Per block, type and period: chance, calls, and each shown factor's contribution, surfaced flag and value |
+| `final_place_scores` | 1,170 | Per district, borough and city, type and period: blocks, blocks expected to get a call (the sum of chances), blocks that got one |
+| `final_place_explain` | 19,500 | Per place, type, view (level or change, this month or next) and factor: expected blocks added or removed, and blocks pushed |
+| `final_driver_links` | 90 | Per factor and type: typical push, direction, rank |
+| `final_meta` | | The run's windows, scored periods, sizes and validation summary |
+| `final_district_shapes` | 59 | District outlines for the chat's maps, simplified by `kg_tables.district_shape_simplify_deg` (0.0006°, about 50 m) to 61 KB of GeoJSON |
+
+## 3. Target variable rules
 
 ### The target
 
@@ -125,7 +291,7 @@ One binary label per block, model week *t* and call type: **at least one call of
 |---|---|---|
 | All | Complaints measure reporting as well as conditions | Stated as a caveat; the chat never calls a level a problem |
 | All | Five call types run 21–35% lower on Saturdays | Whole-week windows absorb it |
-| Missed collection | Can only be filed from 8 am the day after collection, and not for days DSNY suspends collection, so it collapses after holidays and snow. Volume fell by 40% in 2024 | Holiday and snow features with direction rules (§3); prior-trend features follow the level |
+| Missed collection | Can only be filed from 8 am the day after collection, and not for days DSNY suspends collection, so it collapses after holidays and snow. Volume fell by 40% in 2024 | Holiday and snow features with direction rules (§4); prior-trend features follow the level |
 | Residential disposal | 311 added the descriptors "Waste Not Separated" and "Bin Not Used" on 2025-04-01 | Recorded as a data break that the chat mentions |
 | Litter basket | 36% of calls have no `bbl` (baskets sit on corners and sidewalks) | Fewer labels; the nearest lot carries them in the chat |
 | Litter basket, commercial waste | Base rates of about 1% | Their average precision is low in absolute terms; compare with the baseline |
@@ -134,7 +300,7 @@ One binary label per block, model week *t* and call type: **at least one call of
 
 A request is a **repeat** if the same site had a request of the same call type in the 28 days before. It feeds the chat's address and block answers.
 
-## 3. Feature rules
+## 4. Feature rules
 
 ### The timing rule
 
@@ -205,6 +371,39 @@ SHAP values (`pred_contribs`) are summed by factor. A factor's contribution is m
 | A place's effect | Σ `c_f` over its blocks where the factor is surfaced | Blocks expected to get a call that the factor adds or removes |
 | Typical push (driver links) | Mean \|`r_f`\| over a SHAP sample of 40,000 rows per type across training weeks | How much a factor usually moves a block's chance |
 
+### Driver links
+
+`final_driver_links` gives each shown factor's link to each KPI:
+
+| Field | Meaning |
+|---|---|
+| Typical push | Mean of \|c / (p − c)\| over the SHAP sample: how much the factor usually moves a block's chance, as a percent of the chance without it |
+| Direction | `+` if higher values raise the chance, `-` if they lower it, otherwise mixed (drivers only) |
+
+![Typical push on a block's chance by factor and call type](images/drivers_by_call_type.png)
+
+Prior trends carry most of each prediction and are left out of this chart. Among the factors the chat shows:
+
+| Factor | Typical push | Strongest on |
+|---|---|---|
+| Size and land use of the block | 26–38% | Every type, most for commercial waste and litter baskets |
+| Time of year | 8–10% | Every type |
+| Temperature | 2–5% (warmer raises) | Litter baskets, dirty condition |
+| Litter baskets | 10% for litter baskets, 1–3% otherwise | Litter baskets |
+| Restaurants | 4% for commercial waste | Commercial waste, litter baskets |
+| Refuse tonnage | 1.5–2.5% (more tonnage lowers) | Litter baskets, missed collection |
+| Calendar (holidays, ASP days, moving days) | Under 0.5% | Missed collection |
+
+### SHAP by call type
+
+Each feature's SHAP values over 5,000 rows from the last year of training weeks. Colour shows the feature's value; position shows the push on the log-odds of a call.
+
+| | |
+|---|---|
+| ![Dirty condition](images/shap_dirty_condition.png) | ![Illegal dumping](images/shap_illegal_dumping.png) |
+| ![Missed collection](images/shap_missed_collection.png) | ![Residential disposal](images/shap_residential_disposal.png) |
+| ![Litter basket](images/shap_litter_basket.png) | ![Commercial waste](images/shap_commercial_waste.png) |
+
 ### Roles: how a factor may be described
 
 | Role | Factors | How the chat may describe it |
@@ -245,15 +444,3 @@ Season is always kept, and prior trends and the call type are never surfaced. In
 - A district, borough or the city sums the surfaced contributions over its blocks as expected blocks (`final_place_explain`), and names a factor only if it adds or removes at least 0.5 expected blocks (`min_expected_blocks`).
 - A change between two periods credits a factor only if it is surfaced in either period. A factor with a direction must be surfaced now and the change must go its way, so the rebound after a holiday is never credited to the holiday. Typical conditions never explain a change.
 - Because typical conditions are compared within the district, they largely cancel when a whole district is added up. A district's "why it is high" therefore names few typical conditions; block answers name them in full.
-
-### Adding or changing a feature
-
-1. **Build it:** write a function in `src/insights/pipelines/intermediate/features.py` that returns its columns for any (block, week, type) rows, and add it to `FEATURE_BLOCKS`.
-2. **Map it** in `parameters_insights.yml`:
-   - add the driver to `metrics.drivers` (with `name`, `explains`, grain and source);
-   - list its features under `model_features.drivers` or a group;
-   - define each feature under `feature_definitions`.
-3. **Respect the timing rule:** use only data from before *t*, unless the value is known in advance.
-4. **Check it:** `materialize` refuses columns that don't match the feature map, so a mapping mistake fails the run.
-5. **Add a surfacing rule if it needs one,** with its evidence in `notebooks/block_rules.ipynb`.
-6. **Retrain and update the docs:** `kedro run --pipelines train` and `--pipelines validate`, then update this file, the README and the portfolio page (see CLAUDE.md).

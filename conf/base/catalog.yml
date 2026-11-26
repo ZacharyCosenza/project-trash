@@ -81,6 +81,10 @@ int_context_events:
   filepath: ${globals:paths.intermediate}/context_events.csv
   load_args: {keep_default_na: false}
 
+int_district_shapes:
+  type: text.TextDataset
+  filepath: ${globals:paths.intermediate}/district_shapes.geojson
+
 int_blocks:
   type: pandas.ParquetDataset
   filepath: ${globals:paths.intermediate}/blocks.parquet
@@ -220,3 +224,7 @@ final_context_events:
   type: pandas.CSVDataset
   filepath: ${globals:paths.final}/context_events.csv
   load_args: {keep_default_na: false}
+
+final_district_shapes:
+  type: text.TextDataset
+  filepath: ${globals:paths.final}/district_shapes.geojson
