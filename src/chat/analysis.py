@@ -67,7 +67,7 @@ def change(metric, place_id, s, e):
 
 
 def peers_of(place_id):
-    """Places of the same level in the same parent (districts in a borough); sites have no peers."""
+    """Places or blocks of the same level in the same parent (blocks in a district, districts in a borough); sites have no peers."""
     level = TYPE_OF[place_id]
     parent_level = PEER_PARENT.get(level)
     if not parent_level:
@@ -120,11 +120,36 @@ def rank_sites(kpi, scope, s, e, by="change", order="highest", n=10, min_calls=3
     return rows, len(t), extra
 
 
+def rank_blocks(kpi, scope, s, e, by="count", order="highest", n=10, min_calls=3):
+    """Blocks inside scope by calls in the window, change against the window before, or calls per 1,000 residential units (blocks with at
+    least block_rate_min_units units). Both windows must lie in the block window."""
+    ps, pe = previous_window(s, e)
+    blocks = under(scope, "Block")
+    k = None if kpi == "all" else kpi
+    t = pd.DataFrame({"count": store.block_counts(k, blocks, s, e), "previous_count": store.block_counts(k, blocks, ps, pe)})
+    units = store.STATIC["residential_units"].reindex(blocks)
+    t["calls_per_1k_units"] = np.where(units >= store.BLOCK_RATE_MIN_UNITS, t["count"] / units * 1000, np.nan)
+    t["change"] = [gap(a, b) for a, b in zip(t["count"], t.previous_count)]
+    if by == "change":
+        t = t[t[["count", "previous_count"]].max(axis=1) >= min_calls]
+    key = {"change": "change", "rate": "calls_per_1k_units", "count": "count"}[by]
+    t = t[t[key].notna() & ((t["count"] > 0) if by != "change" else True)]
+    t = t.sort_values([key, "count"], ascending=order != "highest")
+    rows = [{**store.block_label(b), "count": int(r["count"]), "previous_count": int(r.previous_count), "change": clean(r.change),
+             "calls_per_1k_units": clean(r.calls_per_1k_units, 2)} for b, r in t.head(n).iterrows()]
+    extra = {"blocks_in_scope": len(blocks), "blocks_with_calls": int((t["count"] > 0).sum())}
+    if by == "rate":
+        extra["rate_note"] = f"calls per 1,000 residential units, for blocks with at least {store.BLOCK_RATE_MIN_UNITS} units"
+    return rows, len(t), extra
+
+
 def rank(kpi, level, scope, s, e, by="change", order="highest", n=10, min_calls=10):
     """Places of one level inside scope, by change against the window before, by calls per 1,000 residential units, or by count.
     kpi="all" ranks each place once on all six trash KPIs combined, and names the KPIs that moved most inside it."""
     if level == "Site":
         return rank_sites(kpi, scope, s, e, by, order, n)
+    if level == "Block":
+        return rank_blocks(kpi, scope, s, e, by, order, n)
     ps, pe = previous_window(s, e)
     kpis = KPIS if kpi == "all" else [kpi]
     rows = []
@@ -136,9 +161,11 @@ def rank(kpi, level, scope, s, e, by="change", order="highest", n=10, min_calls=
         units = value("residential_units", p, s, e)[0]
         row = {"id": p, "name": NAME_OF[p], "count": cnt, "previous_count": prev, "change": clean(gap(cnt, prev)),
                "calls_per_1k_units": clean(cnt / units * 1000, 2) if units else None}
-        if kpi == "all":
+        if kpi == "all" and by == "change":
             moved = sorted(counts.items(), key=lambda kv: -abs(kv[1][0] - kv[1][1]))[:2]
             row["kpis_that_moved_most"] = [{"kpi": k, "count": c, "previous_count": q, "change": clean(gap(c, q))} for k, (c, q) in moved]
+        elif kpi == "all":
+            row["largest_kpis"] = [{"kpi": k, "count": c} for k, (c, _) in sorted(counts.items(), key=lambda kv: -kv[1][0])[:2]]
         rows.append(row)
     key = {"change": "change", "rate": "calls_per_1k_units", "count": "count"}[by]
     rows = [r for r in rows if r[key] is not None]

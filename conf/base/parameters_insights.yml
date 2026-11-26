@@ -4,10 +4,10 @@
 # ====================================================================================================
 # 1. raw and intermediate: data window, sources, KG table settings
 # ====================================================================================================
-# The data window: first and last day of data. The nightly refresh passes yesterday, e.g.
-#   kedro run --params "data_window.end=$(date -d yesterday +%F)"
+# The data window: first and last day of data. The nightly refresh (scripts/nightly.sh) passes two days back in New York time,
+# the last complete day of 311 data, e.g.  kedro run --params "data_window.end=$(date -d '2 days ago' +%F)"
 data_window:
-  start: "2025-01-01"
+  start: "2022-01-01"
   end: "2026-11-15"
 
 ingest:
@@ -21,7 +21,6 @@ ingest:
     tonnage: ebb7-mvp5
     permits: rbx6-tga4
     districts: 5crt-au7u
-  history: {start: "2024-01-01", end: "2025-01-01"}  # 2024 daily counts, read only as model lag history
   weather:
     url: "https://archive-api.open-meteo.com/v1/archive"
     latitude: 40.7812
@@ -30,11 +29,20 @@ ingest:
     timezone: America/New_York
 
 kg_tables:
-  calendar_horizon_days: 7  # calendar days beyond the data window, for the forecast week
+  calendar_horizon_days: 35  # calendar days beyond the data window: the 28-day forecast window starts up to a week after the data ends
   context_thresholds: {snow_cm: 2, heavy_rain_mm: 15, heat_c: 32}
   data_breaks:
     - {date: "2025-04-01", scope_type: City, place_id: NYC, kind: data, description: "311 Residential Disposal descriptors changed: 'Waste Not Separated' and 'Bin Not Used' added"}
   site_calls_days: 28  # request-level calls published for the chat: the last N days of the window
+  block_calls_days: 91  # block-day counts published for the chat: 13 weeks, enough for a rolling month against the month before
+
+# Tax blocks (PLUTO bbl // 10000): the level below districts that the model scores. A block's district is the most common
+# community district among its lots; its neighbourhood is the 150 m grid cell of its centre and the 3x3 cells around it.
+blocks:
+  cell_m: 150
+  nearest_lot_max_m: 60  # baskets, and calls without a bbl (display only), go to the nearest lot within this distance
+  name_streets: 2  # a block is named by its most common streets
+  weeks_since_cap: 260
 
 # ====================================================================================================
 # Places: boroughs, DSNY district codes, neighbourhood names
@@ -263,6 +271,82 @@ calendar:
     - name: Ascension
       days_from_easter: 39
     dated:
+      '2022-01-31': Lunar New Year's Eve
+      '2022-02-01': Lunar New Year
+      '2022-03-17': Purim
+      '2022-04-16': Passover
+      '2022-04-21': Orthodox Holy Thursday
+      '2022-04-22': Passover (7th day) / Orthodox Good Friday
+      '2022-04-23': Passover (8th day)
+      '2022-05-02': Eid al-Fitr
+      '2022-05-03': Eid al-Fitr
+      '2022-05-04': Eid al-Fitr
+      '2022-06-06': Shavuot
+      '2022-06-20': Juneteenth (observed)
+      '2022-07-09': Eid al-Adha
+      '2022-07-10': Eid al-Adha
+      '2022-07-11': Eid al-Adha
+      '2022-09-26': Rosh Hashanah
+      '2022-09-27': Rosh Hashanah
+      '2022-10-05': Yom Kippur
+      '2022-10-10': Sukkot
+      '2022-10-11': Sukkot
+      '2022-10-17': Shemini Atzeret
+      '2022-10-18': Simchat Torah
+      '2022-10-24': Diwali
+      '2022-12-26': Christmas (observed)
+      '2023-01-02': New Year's Day (observed)
+      '2023-01-21': Lunar New Year's Eve
+      '2023-01-22': Lunar New Year
+      '2023-02-13': Lincoln's Birthday (observed)
+      '2023-03-07': Purim
+      '2023-04-06': Passover
+      '2023-04-07': Passover
+      '2023-04-12': Passover (7th day)
+      '2023-04-13': Passover (8th day) / Orthodox Holy Thursday
+      '2023-04-14': Orthodox Good Friday
+      '2023-04-21': Eid al-Fitr
+      '2023-04-22': Eid al-Fitr
+      '2023-04-23': Eid al-Fitr
+      '2023-05-26': Shavuot
+      '2023-05-27': Shavuot
+      '2023-06-28': Eid al-Adha
+      '2023-06-29': Eid al-Adha
+      '2023-06-30': Eid al-Adha
+      '2023-09-16': Rosh Hashanah
+      '2023-09-17': Rosh Hashanah
+      '2023-09-25': Yom Kippur
+      '2023-09-30': Sukkot
+      '2023-10-01': Sukkot
+      '2023-10-07': Shemini Atzeret
+      '2023-10-08': Simchat Torah
+      '2023-11-10': Veterans Day (observed)
+      '2023-11-12': Diwali
+      '2024-02-09': Lunar New Year's Eve
+      '2024-02-10': Lunar New Year
+      '2024-03-24': Purim
+      '2024-04-10': Eid al-Fitr
+      '2024-04-11': Eid al-Fitr
+      '2024-04-23': Passover
+      '2024-04-24': Passover
+      '2024-04-29': Passover (7th day)
+      '2024-04-30': Passover (8th day)
+      '2024-05-02': Orthodox Holy Thursday
+      '2024-05-03': Orthodox Good Friday
+      '2024-06-12': Shavuot
+      '2024-06-13': Shavuot
+      '2024-06-17': Eid al-Adha
+      '2024-06-18': Eid al-Adha
+      '2024-08-13': Tisha B'Av
+      '2024-10-03': Rosh Hashanah
+      '2024-10-04': Rosh Hashanah
+      '2024-10-12': Yom Kippur
+      '2024-10-17': Sukkot
+      '2024-10-18': Sukkot
+      '2024-10-24': Shemini Atzeret
+      '2024-10-25': Simchat Torah
+      '2024-11-01': Diwali
+      '2024-12-09': Immaculate Conception (observed)
       '2025-01-28': Lunar New Year's Eve
       '2025-01-29': Lunar New Year
       '2025-02-28': Losar
@@ -416,7 +500,7 @@ metrics:
       name: Small-building share
       explains: small buildings have no superintendent, so residents set bags out at the curb themselves
       description: Share of residential units in buildings with 1-9 units (bags on the curb, no super)
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: ratio
       numerator: small_bldg_units
@@ -433,7 +517,7 @@ metrics:
       name: Restaurants
       explains: restaurants put out food waste and bags that draw litter and rats
       description: Restaurants per 1,000 residential units
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: ratio
       numerator: restaurant_count
@@ -450,7 +534,7 @@ metrics:
       name: Vacant or industrial land
       explains: vacant and industrial land attracts illegal dumping
       description: Share of tax lots that are vacant or industrial
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: ratio
       numerator: vacant_industrial_lots
@@ -465,8 +549,8 @@ metrics:
     litter_baskets:
       name: Litter baskets
       explains: more litter baskets means more baskets to overflow
-      description: DSNY litter baskets per square km
-      measured_on: District
+      description: DSNY litter baskets per square km of lot area
+      measured_on: Block
       time_grain: static
       rollup: ratio
       numerator: litter_basket_count
@@ -620,91 +704,106 @@ metrics:
     residential_units:
       name: Residential units
       description: Residential units (PLUTO)
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: sum
     small_bldg_units:
       name: Units in small buildings
       description: Residential units in buildings with 1-9 units
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: sum
     restaurant_count:
       name: Restaurant count
       description: Restaurants (unique DOHMH camis)
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: sum
     lots:
       name: Tax lots
       description: Tax lots
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: sum
     vacant_industrial_lots:
       name: Vacant or industrial lot count
       description: Vacant or industrial lots
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: sum
     litter_basket_count:
       name: Litter basket count
       description: DSNY litter baskets
-      measured_on: District
+      measured_on: Block
       time_grain: static
       rollup: sum
     area_km2:
       name: Land area
-      description: Land area in square km
-      measured_on: District
+      description: Lot area in square km (the sum of PLUTO lot areas, so blocks add up to districts)
+      measured_on: Block
       time_grain: static
       rollup: sum
 
 # ====================================================================================================
 # Model features: the ft_ features behind each driver and group, and each factor's role (also read by the chat service)
 # ====================================================================================================
-# Model features (ft_) behind each driver and feature group, and each factor's role (driver, baseline, prior_trend, season); {kpi} expands to each KPI.
+# The block model: one pooled classifier; a row is a block, a week t and a call type, and the label is at least one call of
+# that type on the block in the 28 days from t. {kpi} expands to each of the six KPIs. Drivers whose metric is static are
+# baselines; each group names its role. "own" columns hold the row's call type; "other" columns hold every other type.
 model_features:
-  description: Model features (ft_) behind each KG driver and feature group. {kpi} expands to each of the six KPIs. Targets are tgt_<kpi>. Drivers whose metric is static are baselines; each group names
-    its role.
+  description: Model features (ft_) behind each driver and group of the block model. {kpi} expands to each of the six KPIs. Drivers whose metric is static are baselines; each group names its role.
   drivers:
-    snowfall_cm:
-    - ft_snowfall_last_week
-    rain_mm:
-    - ft_rain_last_week
-    temp_max:
-    - ft_temp_max_last_week
-    wind_max:
-    - ft_wind_max_last_week
-    collection_suspended:
-    - ft_holiday_days
-    asp_suspended:
-    - ft_asp_days
-    moving_days:
-    - ft_moving_days
-    small_bldg_unit_share:
-    - ft_small_bldg_unit_share
-    restaurants:
-    - ft_restaurants_per_1k_units
-    litter_baskets:
-    - ft_litter_baskets_per_km2
-    vacant_industrial_lot_share:
-    - ft_vacant_industrial_lot_share
-    refuse_tons:
-    - ft_refuse_tons_per_unit
-    construction_permits:
-    - ft_permits_4w
+    temp_max: [ft_temp_1w, ft_temp_4w]
+    rain_mm: [ft_rain_1w, ft_rain_4w]
+    wind_max: [ft_wind_1w, ft_wind_4w]
+    snowfall_cm: [ft_snow_1w, ft_snow_4w]
+    collection_suspended: [ft_holiday_days_28d, ft_holiday_days_first_week]
+    asp_suspended: [ft_asp_days_28d, ft_asp_days_first_week]
+    moving_days: [ft_moving_days_28d, ft_moving_days_first_week]
+    construction_permits: [ft_permits_block_13w, ft_permits_nbhd_13w]
+    refuse_tons: [ft_refuse_tons_per_unit]
+    small_bldg_unit_share: [ft_small_bldg_unit_share]
+    vacant_industrial_lot_share: [ft_vacant_industrial_lot_share]
+    restaurants: [ft_restaurants_block, ft_restaurants_nbhd]
+    litter_baskets: [ft_litter_baskets_block]
   groups:
     prior_trends:
       name: Typical volume of sanitation issues
       role: prior_trend
-      description: 'Prior trends: each call type''s counts last week, over the previous 4 and 13 weeks and in the same weeks a year earlier, and the share of recent calls at repeat locations'
+      description: "Prior calls: the row type's and every other type's calls on the block, in the rest of its 150 m cell, in the rest of the 3x3 cells around it and in its district, and each type's calls on the block"
       features:
-      - ft_{kpi}_repeat_share_4w
-      - ft_{kpi}_last_week
-      - ft_{kpi}_mean_4w
-      - ft_{kpi}_mean_13w
-      - ft_{kpi}_year_ago_3w
+      - ft_own_block_1w
+      - ft_own_block_4w
+      - ft_own_block_13w
+      - ft_own_block_52w
+      - ft_own_block_weeks_since
+      - ft_own_cell_4w
+      - ft_own_cell_13w
+      - ft_own_cell_52w
+      - ft_own_nbhd_4w
+      - ft_own_nbhd_13w
+      - ft_own_nbhd_52w
+      - ft_own_district_4w
+      - ft_other_block_1w
+      - ft_other_block_4w
+      - ft_other_block_13w
+      - ft_other_block_52w
+      - ft_other_block_weeks_since
+      - ft_other_cell_4w
+      - ft_other_cell_13w
+      - ft_other_cell_52w
+      - ft_other_nbhd_4w
+      - ft_other_nbhd_13w
+      - ft_other_nbhd_52w
+      - ft_other_district_4w
+      - ft_x_{kpi}_block_13w
+      - ft_x_{kpi}_block_52w
+    call_type:
+      name: Call type
+      role: call_type
+      description: The call type of the row (one-hot)
+      features:
+      - ft_type_{kpi}
     season:
       name: Time of year
       explains: the time of year changes outdoor activity and waste
@@ -713,134 +812,231 @@ model_features:
       features:
       - ft_month
       - ft_week_of_year
-    district_size:
-      name: District size and residential density
-      explains: larger, denser districts generate more waste and more reports
+    block_size:
+      name: Size and land use of the block
+      explains: blocks with more homes, shops and floor area generate more waste and more reports
       role: baseline
-      description: Residential units (log) and residential units per square km
+      description: PLUTO totals over the block's lots, its tallest building, median year built, the share of lots by land use and of corner lots, its borough, and the blocks and homes in its 150 m cell
       features:
-      - ft_log_residential_units
-      - ft_units_per_km2
+      - ft_lots
+      - ft_unitsres
+      - ft_unitstotal
+      - ft_numbldgs
+      - ft_lotarea
+      - ft_bldgarea
+      - ft_comarea
+      - ft_resarea
+      - ft_retailarea
+      - ft_officearea
+      - ft_max_floors
+      - ft_median_year_built
+      - ft_share_residential_1_2_family
+      - ft_share_residential_walkup
+      - ft_share_residential_elevator
+      - ft_share_mixed_use
+      - ft_share_commercial_office
+      - ft_share_transport_utility
+      - ft_share_public_facilities
+      - ft_share_open_space
+      - ft_share_parking
+      - ft_share_corner_lots
+      - ft_borough
+      - ft_cell_blocks
+      - ft_cell_units
   feature_definitions:
-    ft_snowfall_last_week: Snowfall at Central Park in the previous week (cm)
-    ft_rain_last_week: Rainfall at Central Park in the previous week (mm)
-    ft_temp_max_last_week: Mean daily high at Central Park in the previous week (C)
-    ft_wind_max_last_week: Mean daily maximum wind at Central Park in the previous week (km/h)
-    ft_holiday_days: DSNY no-collection holidays in the target week
-    ft_asp_days: Weekdays with alternate side parking suspended (not DSNY holidays) in the target week
-    ft_moving_days: Days in the target week on the last 2 or first 3 days of a month
-    ft_small_bldg_unit_share: Share of residential units in 1-9 unit buildings
-    ft_restaurants_per_1k_units: Restaurants per 1,000 residential units
-    ft_litter_baskets_per_km2: DSNY litter baskets per square km
-    ft_vacant_industrial_lot_share: Share of tax lots vacant or industrial
-    ft_refuse_tons_per_unit: Refuse tons per residential unit in the last published month (about six weeks earlier)
-    ft_permits_4w: DOB NOW permits issued in the previous 4 weeks (log)
-    ft_{kpi}_repeat_share_4w: Share of the call type's calls in the previous 4 weeks at a location with a same-type call in the 28 days before
-    ft_{kpi}_last_week: The call type's count last week (log)
-    ft_{kpi}_mean_4w: Mean weekly count of the call type over the previous 4 weeks (log)
-    ft_{kpi}_mean_13w: Mean weekly count of the call type over the previous 13 weeks (log)
-    ft_{kpi}_year_ago_3w: Mean weekly count of the call type in the same 3 weeks a year earlier (log)
-    ft_month: Month of the target week
-    ft_week_of_year: ISO week of the year of the target week
-    ft_log_residential_units: Residential units in the district (log)
-    ft_units_per_km2: Residential units per square km
+    ft_temp_1w: Mean daily high at Central Park in the previous week (C)
+    ft_temp_4w: Mean daily high at Central Park in the previous 4 weeks (C)
+    ft_rain_1w: Rainfall at Central Park in the previous week (mm)
+    ft_rain_4w: Rainfall at Central Park in the previous 4 weeks (mm)
+    ft_wind_1w: Mean daily maximum wind at Central Park in the previous week (km/h)
+    ft_wind_4w: Mean daily maximum wind at Central Park in the previous 4 weeks (km/h)
+    ft_snow_1w: Snowfall at Central Park in the previous week (cm)
+    ft_snow_4w: Snowfall at Central Park in the previous 4 weeks (cm)
+    ft_holiday_days_28d: DSNY no-collection holidays in the 28 days from t
+    ft_holiday_days_first_week: DSNY no-collection holidays in the first week from t
+    ft_asp_days_28d: Weekdays with alternate side parking suspended (not DSNY holidays) in the 28 days from t
+    ft_asp_days_first_week: The same in the first week from t
+    ft_moving_days_28d: Days on the last 2 or first 3 days of a month in the 28 days from t
+    ft_moving_days_first_week: The same in the first week from t
+    ft_permits_block_13w: DOB NOW permits issued on the block in the previous 13 weeks (log1p)
+    ft_permits_nbhd_13w: DOB NOW permits issued in the rest of the 3x3 cells around the block in the previous 13 weeks (log1p)
+    ft_refuse_tons_per_unit: District refuse tons per residential unit in the month published about 45 days before t
+    ft_small_bldg_unit_share: Share of the block's residential units in 1-9 unit buildings
+    ft_vacant_industrial_lot_share: Share of the block's lots that are vacant or industrial
+    ft_restaurants_block: Restaurants (unique DOHMH camis) on the block
+    ft_restaurants_nbhd: Restaurants in the rest of the 3x3 cells around the block
+    ft_litter_baskets_block: DSNY litter baskets whose nearest lot is on the block
+    ft_own_block_1w: The row type's calls on the block in the previous week
+    ft_own_block_4w: The row type's calls on the block in the previous 4 weeks
+    ft_own_block_13w: The row type's calls on the block in the previous 13 weeks
+    ft_own_block_52w: The row type's calls on the block in the previous 52 weeks
+    ft_own_block_weeks_since: Weeks since the row type's last call on the block (260 if none)
+    ft_own_cell_4w: The row type's calls in the rest of the block's 150 m cell, previous 4 weeks
+    ft_own_cell_13w: The same over 13 weeks
+    ft_own_cell_52w: The same over 52 weeks
+    ft_own_nbhd_4w: The row type's calls in the rest of the 3x3 cells around the block, previous 4 weeks
+    ft_own_nbhd_13w: The same over 13 weeks
+    ft_own_nbhd_52w: The same over 52 weeks
+    ft_own_district_4w: The row type's calls in the block's district, previous 4 weeks
+    ft_other_block_1w: Every other type's calls on the block in the previous week
+    ft_other_block_4w: The same over 4 weeks
+    ft_other_block_13w: The same over 13 weeks
+    ft_other_block_52w: The same over 52 weeks
+    ft_other_block_weeks_since: Weeks since the last call of any type on the block (260 if none)
+    ft_other_cell_4w: Every other type's calls in the rest of the block's 150 m cell, previous 4 weeks
+    ft_other_cell_13w: The same over 13 weeks
+    ft_other_cell_52w: The same over 52 weeks
+    ft_other_nbhd_4w: Every other type's calls in the rest of the 3x3 cells, previous 4 weeks
+    ft_other_nbhd_13w: The same over 13 weeks
+    ft_other_nbhd_52w: The same over 52 weeks
+    ft_other_district_4w: Every other type's calls in the block's district, previous 4 weeks
+    ft_x_{kpi}_block_13w: The call type's calls on the block in the previous 13 weeks (blank for the row's own type)
+    ft_x_{kpi}_block_52w: The same over 52 weeks
+    ft_type_{kpi}: 1 if the row is this call type
+    ft_month: Month of t
+    ft_week_of_year: ISO week of the year of t
+    ft_lots: Tax lots on the block
+    ft_unitsres: Residential units on the block
+    ft_unitstotal: All units on the block
+    ft_numbldgs: Buildings on the block
+    ft_lotarea: Lot area of the block (sq ft)
+    ft_bldgarea: Floor area of the block (sq ft)
+    ft_comarea: Commercial floor area (sq ft)
+    ft_resarea: Residential floor area (sq ft)
+    ft_retailarea: Retail floor area (sq ft)
+    ft_officearea: Office floor area (sq ft)
+    ft_max_floors: Floors of the block's tallest building
+    ft_median_year_built: Median year built of the block's buildings
+    ft_share_residential_1_2_family: Share of lots that are 1-2 family homes
+    ft_share_residential_walkup: Share of lots that are walk-up apartment buildings
+    ft_share_residential_elevator: Share of lots that are elevator apartment buildings
+    ft_share_mixed_use: Share of lots that are mixed residential and commercial
+    ft_share_commercial_office: Share of lots that are commercial or office
+    ft_share_transport_utility: Share of lots that are transport or utility
+    ft_share_public_facilities: Share of lots that are public facilities or institutions
+    ft_share_open_space: Share of lots that are open space or outdoor recreation
+    ft_share_parking: Share of lots that are parking
+    ft_share_corner_lots: Share of lots on a corner
+    ft_borough: Borough number
+    ft_cell_blocks: Blocks in the block's 150 m cell
+    ft_cell_units: Residential units in the block's 150 m cell
   roles:
-    driver: Changes over time and raises or lowers calls in a period (weather, collection calendar, tonnage, permits)
-    baseline: 'A typical condition of the district (size and residential density, building mix, restaurants, vacant or industrial land, baskets): why its level is higher or lower than elsewhere, not something that changes between periods'
-    prior_trend: The district's typical volume of sanitation issues
+    driver: Changes over time and raises or lowers a block's chance of calls in the coming 28 days (weather, collection calendar, permits, tonnage)
+    baseline: 'A typical condition of the block (building mix, restaurants, vacant or industrial land, baskets, size and land use): why its chance is higher or lower than for other blocks, not something that changes between periods'
+    prior_trend: The block's typical volume of sanitation issues, and that of its surroundings
     season: Time of year
+    call_type: Which call type the row is about
 
 # ====================================================================================================
-# 2-3. features and model: spine settings, XGBoost, validation
+# 2-3. block model: sample, horizon, XGBoost, validation
 # ====================================================================================================
-features:
-  history_start: "2024-01-01"
-  first_week: "2025-02-03"
+block_model:
+  first_week: "2022-01-03"  # first Monday of request-level history
+  train_from: "2023-01-02"  # first training week: a full 52 weeks of history behind it
+  horizon_weeks: 4  # the label covers the 28 days from t
+  sample_rate: 0.1  # uniform, unweighted share of training block-weeks per call type (accuracy as 0.2 at a third less memory)
   tonnage_publication_lag_days: 45
+  score_chunk_rows: 100000
 
 xgb:
-  n_estimators: 400
-  max_depth: 4
-  learning_rate: 0.05
+  objective: binary:logistic
+  tree_method: hist
+  max_depth: 6
+  eta: 0.08
   subsample: 0.8
   colsample_bytree: 0.8
-  min_child_weight: 3
-  tree_method: hist
-  multi_strategy: one_output_per_tree
-  n_jobs: 8
-  random_state: 0
+  min_child_weight: 5
+  max_bin: 256
+  num_boost_round: 300
+  nthread: 8
+  seed: 0
 
 validation:
-  seed: 0
-  random_folds: 5
-  temporal_weeks: 40
-  temporal_blocks: 8
-  district_folds: 5
-  schemes:
-    random: 5 random folds of district-weeks
-    temporal: 8 rolling 5-week blocks over the last 40 weeks, trained on all earlier weeks
-    district: 5 folds of whole districts held out
+  block_splits: [0, 1, 2]  # one held-out split per seed
+  holdout_share: 0.2  # share of blocks held out of training
+  test_weeks: 25  # the last 25 weeks whose 28-day label is complete
+  test_every: 2  # every second of them
+  baseline_weeks: 13  # baseline: the block's calls of the same type in the previous 13 weeks, then 52
+  top_k: [20, 200]
 
 
 # ====================================================================================================
-# 4. final: business rules deciding which driver contributions are surfaced to the chat
+# 4. final: business rules deciding which block contributions are surfaced to the chat
 # ====================================================================================================
-# A driver's contribution (district x period x KPI) is surfaced only if it is (1) contributing: its push is at least
-# min_effect_pct, and (2) logical to raise: it passes its rule below. Drivers without a rule need only (1).
-# Thresholds come from notebooks/driver_rules.ipynb (weekly values and SHAP, 2025-02-03 to 2026-11-09).
-# Rule kinds: present (the driver's value is above 0 in the period) and unusual (its value is at or below `low`
-# or at or above `high`, the 20th and 80th percentiles of weekly values).
-# direction (optional): the only way the driver may push to be surfaced: up, down, or by its value ({up_until: x, down_above: x}).
-# matches_level (typical conditions): a push up only if the district's value is at or above the median district's, and a
-# push down only if at or below it, so a district is never said to have a high level because of something it has little of.
+# A factor's contribution to a block's chance (block x call type x period) is surfaced only if it is (1) contributing: it
+# changes the block's chance by at least min_effect_pct percent of the chance without it, and (2) logical: it passes its rule.
+# Thresholds come from a SHAP sample of the block model across training weeks (notebooks/block_rules.ipynb).
+# Rule kinds, on the rule's value feature: present (above 0), unusual (at or below low or at or above high, the 20th and 80th
+# percentiles of weekly values) and matches_level (a push up needs the block to have some of the trait and at least the median
+# block in its district; a push down needs at most that median).
+# direction (optional): the only way the factor may push: up, down, by value ({up_until: x}: up at or below x, down above;
+# {up_from: x}: up at or above x, down below).
 driver_rules:
-  min_effect_pct: 1.0  # about the median absolute push of all driver contributions (0.83%): the smaller half is noise
+  min_effect_pct: 1.0  # the median relative push of all driver and baseline contributions is 0.95%
   rules:
-    moving_days:
-      when: present
-      direction: up  # raises illegal dumping (+2.8%), disposal (+1.9%) and dirty condition (+1.0%); its small drops (missed collection -0.3%) are not logical
-      why: With no moving days in a week the push is the absence of moving days (illegal dumping -1.6% on average), not a reason to raise them
-    collection_suspended:
-      when: present
-      direction: down  # missed collection -32% (misses can't be filed for suspended days); actual calls agree (76 points lower)
-      why: Weeks without a DSNY holiday push missed collection up about 4.4%; only a week with a holiday explains anything (-32%)
-    asp_suspended:
-      when: present
-      direction: up  # no sweeping raises dirty condition (+1.2%) and disposal (+2.2%); its missed-collection drop (-8%) runs against actual calls (+16 points)
-      why: Weeks without ASP suspension push missed collection up about 5.4%; only weeks with suspension days are a reason
-    snowfall_cm:
-      when: present
-      direction: {up_until: 3.0, down_above: 3.0}  # light snow delays pickups (missed collection +25%); heavy snow suspends collection and reporting (-55%)
-      why: Snow-free weeks (76% of weeks) push missed collection up about 6.8%; only weeks with snow are a reason
-    rain_mm:
-      when: unusual
-      low: 5.38
-      high: 41.42
-      why: Pushes concentrate in dry weeks (dirty condition +2.5%) and wet weeks (residential disposal +8.6%); the middle 60% is small and mixed
     temp_max:
       when: unusual
-      low: 8.43
-      high: 27.54
-      why: Cold weeks push dirty condition up about 6.5% and hot weeks commercial waste about 3.5%; typical weeks are mixed
+      value: ft_temp_1w
+      low: 7.34
+      high: 26.49
+      why: Cold weeks lower every call type's chance 3-5% and hot weeks raise it 3-5%; the middle fifth is small
+    rain_mm:
+      when: unusual
+      value: ft_rain_4w
+      low: 55.9
+      high: 135.0
+      why: The 4-week total explains more than last week's; very wet months lower chances 1.5-3.3%, dry months raise them slightly
     wind_max:
       when: unusual
-      low: 13.28
-      high: 18.39
-      why: Pushes are small and mixed in typical weeks; only calm or windy weeks are a reason
+      value: ft_wind_1w
+      low: 15.57
+      high: 21.23
+      why: Calm weeks lower chances; windy weeks lower dirty condition, dumping and missed collection and raise baskets and commercial waste
+    snowfall_cm:
+      when: present
+      value: ft_snow_1w
+      direction: {up_until: 10.0}
+      why: 3-10 cm in the previous week raises chances 0.4-0.7% (delayed pickups); 10-30 cm lowers them 0.7-1.9% (suspended collection and reporting)
+    collection_suspended:
+      when: present
+      value: ft_holiday_days_28d
+      direction: down
+      why: A DSNY holiday in the window lowers chances 0.2-0.7% (missed collection most); without one the push is the absence of a holiday
+    asp_suspended:
+      when: present
+      value: ft_asp_days_28d
+      direction: up
+      why: Without sweeping more litter stays on the street; the model mostly pushes slightly down when ASP days are present, so this rarely surfaces
+    moving_days:
+      when: present
+      value: ft_moving_days_first_week
+      direction: up
+      why: The 28-day count barely varies, so the first week decides; moving days there raise chances 0.1-0.2%
     construction_permits:
+      when: present
+      value: ft_permits_block_13w
+      direction: up
+      why: 1-3 permits on the block raise chances (commercial waste 1.4-3.4%); none is the absence of construction
+    refuse_tons:
       when: unusual
-      low: 4.69  # log1p of permits in the previous 4 weeks: about 108
-      high: 5.76  # about 315
-      why: Commercial waste rises steadily with permits (top fifth +7.8%, bottom fifth -3.8%); typical activity is not a reason
+      value: ft_refuse_tons_per_unit
+      low: 0.056
+      high: 0.089
+      direction: {up_from: 0.0725}
+      why: Logical only when high tonnage raises chances; the model mostly does the opposite, so this rarely surfaces
     small_bldg_unit_share:
       when: matches_level
-      why: 7% of pushes of 1% or more point against the district's own share (a push up with a below-median share)
-    restaurants:
-      when: matches_level
-      why: 32% of pushes of 1% or more point against the district's own restaurant density
+      value: ft_small_bldg_unit_share
+      why: 7% of pushes of 1% or more point against the block's share relative to the median block in its district
     vacant_industrial_lot_share:
       when: matches_level
-      why: 70% of pushes of 1% or more point against the district's own share of vacant or industrial land
+      value: ft_vacant_industrial_lot_share
+      why: 3% of pushes point against the block's level; most districts' median block has none
+    restaurants:
+      when: matches_level
+      value: ft_restaurants_block
+      why: 2% of pushes point against the block's level
     litter_baskets:
       when: matches_level
-      why: 45% of pushes of 1% or more point against the district's own basket density
+      value: ft_litter_baskets_block
+      why: 1% of pushes point against the block's level

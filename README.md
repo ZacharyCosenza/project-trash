@@ -1,14 +1,14 @@
 # Trash Knowledge Graph
 
-A knowledge graph of NYC 311 trash complaints, plus a Claude chat agent that answers questions over it.
+A knowledge graph of NYC 311 trash complaints down to the tax block, plus a Claude chat agent that answers questions over it.
 
 **Live:** [trash-chat.fly.dev](https://trash-chat.fly.dev) (PIN required) · **Code:** [ZacharyCosenza/project-trash](https://github.com/ZacharyCosenza/project-trash)
 
 - **The nightly refresh** (`src/insights`, kedro):
   - pulls every source;
-  - builds the knowledge-graph tables and the model features;
-  - fits a weekly forecast model per district and explains it with SHAP;
-  - publishes an insights table that the chat only looks values up in.
+  - builds the knowledge-graph tables, from the city down to 28,737 tax blocks and their addresses;
+  - scores every block's chance of a call of each type in the next 28 days, explains it with SHAP, and adds blocks up into districts, boroughs and the city (retrained weekly);
+  - publishes tables that the chat only looks values up in.
 - **The chat** (`src/chat`): a Claude agent that answers questions with tools over the published tables. It runs in the terminal, or as a PIN-locked web page on Fly.io.
 
 It is an analytics tool. Results are numbers against a comparison, and nothing is labelled a problem, on track or off track.
@@ -16,8 +16,8 @@ It is an analytics tool. Results are numbers against a comparison, and nothing i
 | Section | Covers |
 |---|---|
 | [1. Data](#1-data) | Sources, coverage and time conventions |
-| [2. Knowledge graph](#2-knowledge-graph) | Places, KPIs, drivers, components, and how the tables are built |
-| [3. Model, features and business rules](#3-model-features-and-business-rules) | Features, factor roles, validation, SHAP, driver rules, the insights table |
+| [2. Knowledge graph](#2-knowledge-graph) | Places and blocks, KPIs, drivers, components, and how the tables are built |
+| [3. Model, features and business rules](#3-model-features-and-business-rules) | The block model, features, factor roles, validation, SHAP, business rules, the published scores |
 | [4. Chat](#4-chat) | Answer style, tools, skills, the web page and the eval |
 | [5. Engineering and deployment](#5-engineering-and-deployment) | Architecture, pipeline stages, configuration, layout and Fly.io |
 
@@ -37,10 +37,12 @@ flowchart LR
   WX["Open-Meteo archive<br/>Central Park, daily"]
   CAL["Calendar rules<br/>(conf)"]
 
-  C311 --> KPI["KPIs, sites,<br/>request-level calls"]
-  CD --> PLACE["Places<br/>(point-in-polygon)"]
-  PLUTO & REST & BASK --> STATIC["District traits<br/>(static drivers)"]
-  TON & PERM --> DDRV["District drivers<br/>(monthly, daily)"]
+  C311 --> KPI["KPIs, block counts,<br/>request-level calls"]
+  PLUTO --> BLK["Blocks and addresses<br/>(tax lots by bbl)"]
+  CD --> PLACE["District names"]
+  REST & BASK --> STATIC["Block traits<br/>(by bbl or nearest lot)"]
+  PERM --> BDRV["Block permits<br/>(by bbl)"]
+  TON --> DDRV["District tonnage<br/>(monthly)"]
   WX & CAL --> CDRV["City drivers<br/>(weather, holidays, ASP, moving days)"]
 ```
 
@@ -48,13 +50,13 @@ Every source is pulled in full on each refresh (the `raw` stage) from NYC Open D
 
 | Source | Dataset | What is used | Feeds |
 |---|---|---|---|
-| 311 service requests | `erm2-nwe9` | Trash complaint types from 2025-01-01 to the last complete day (two days back; the newest published day is partial); 2024 daily counts as lag history only | KPIs, sites, request-level calls, prior trends |
-| PLUTO | `64uk-42ks` | Tax lots: residential units, building size, land use | Residential units, small-building share, vacant or industrial land |
-| DOHMH restaurant inspections | `43nn-pn8j` | Unique restaurants | Restaurants per 1,000 units |
-| DSNY litter basket inventory | `8znf-7b2c` | Basket locations | Baskets per km² |
+| 311 service requests | `erm2-nwe9` | Trash complaint types from 2022-01-01 to the last complete day (two days back; the newest published day is partial), with the tax lot (`bbl`) | KPIs, block counts, sites, request-level calls, prior trends |
+| PLUTO | `64uk-42ks` | 858,312 tax lots: address, units, building and floor areas, land use, building class, year built | Blocks, the address directory, block traits |
+| DOHMH restaurant inspections | `43nn-pn8j` | Unique restaurants, by `bbl` | Restaurants on the block |
+| DSNY litter basket inventory | `8znf-7b2c` | Basket locations, placed on the nearest lot | Baskets on the block |
 | DSNY monthly tonnage | `ebb7-mvp5` | Refuse tons by district | Refuse tons per unit |
-| DOB NOW approved permits | `rbx6-tga4` | Permits by issue date | Construction permits |
-| Community district boundaries | `5crt-au7u` | Polygons and land area | Placing lots, restaurants, baskets and permits in districts |
+| DOB NOW approved permits | `rbx6-tga4` | Permits by issue date, by `bbl` | Construction permits |
+| Community district boundaries | `5crt-au7u` | Polygons | District names and the valid district list |
 | Open-Meteo archive | Central Park | Daily high, rain, snow, wind | Weather drivers |
 | Calendar rules | `parameters_insights.yml` (calendar) | DSNY holidays, ASP suspensions, moving days | Event drivers |
 
@@ -74,10 +76,12 @@ Every source is pulled in full on each refresh (the `raw` stage) from NYC Open D
 | Recording | Calls are recorded by date |
 | Comparison windows | A rolling week (7 days) or month (28 days) ending on the latest day, against the window of the same length just before it. There is no year-long baseline. A dated question moves the end date |
 | Whole weeks | Filing follows the work week (five KPIs run 21–35% lower on Saturdays; missed collection runs from 0.44 of average on Monday to 1.34 on Friday), so windows are whole multiples of 7 days |
-| Model weeks | Monday to Sunday. A model month is the 4 weeks ending on a week. The data ends on a Sunday, so rolling windows line up with model weeks |
-| Request-level calls | Last 28 days only; district counts cover the whole window |
+| Model weeks | Monday to Sunday. The data ends on a Sunday, so the rolling month lines up with the model's last 4 weeks |
+| Outlook | The 28 days from the Monday after the data ends |
+| Block counts | Last 91 days; districts cover the whole window |
+| Request-level calls | Last 28 days |
 
-The research behind the candidate drivers is in [docs/NOTES.md](docs/NOTES.md).
+Schemas, recency, and the target and feature rules are in [docs/DS.md](docs/DS.md).
 
 ## 2. Knowledge graph
 
@@ -85,14 +89,16 @@ The research behind the candidate drivers is in [docs/NOTES.md](docs/NOTES.md).
 flowchart LR
   subgraph places["Places"]
     direction BT
-    SITE["Site<br/>address of a 311 request"] --> DIST["District<br/>59 community districts"] --> BORO["Borough<br/>5"] --> CITY["City"]
+    SITE["Site<br/>address of a 311 request"] --> BLOCK["Block<br/>28,737 tax blocks"] --> DIST["District<br/>59 community districts"] --> BORO["Borough<br/>5"] --> CITY["City"]
   end
   KPI["KPI<br/>6 call types"]
   DRV["Driver<br/>13"]
   COMP["Component<br/>ratio parts"]
   KPI -- "counted on (by day)" --> DIST
+  KPI -- "counted on, last 13 weeks;<br/>chance of a call, next 28 days" --> BLOCK
   KPI -.->|request-level, last 28 days| SITE
-  DRV -- "district traits, tonnage, permits" --> DIST
+  DRV -- "block traits, permits" --> BLOCK
+  DRV -- "tonnage" --> DIST
   DRV -- "weather and calendar" --> CITY
   COMP -- "numerator or denominator" --> DRV
   DRV == "model link: push and direction" ==> KPI
@@ -102,70 +108,75 @@ Every node connects to at least one KPI. The graph has four kinds of object:
 
 | Object | What it is | Where it lives |
 |---|---|---|
-| Places | The tree City → Borough → District, with sites (addresses) below districts | `final_places`, `final_sites` |
+| Places | The tree City → Borough → District → Block, with sites (addresses) below blocks | `final_places`, `final_blocks`, `final_sites`, `final_addresses` |
 | Metrics | KPIs, drivers and their components, each measured on one level and grain | `parameters_insights.yml` (metrics) |
-| Model links | Each driver's push on each KPI, with its direction (§3) | `final_driver_links` |
+| Model links | Each factor's typical push on each KPI, with its direction (§3) | `final_driver_links` |
 | Bridge | Where and how often each metric is measured, and how it rolls up | The metric definitions below |
 
 ### Places
 
 | Level | How many | Holds | Source |
 |---|---|---|---|
-| Site | 157,528 addresses in the directory; about 9,600 with requests in the last 28 days | Its recent requests: KPI, descriptor, day, repeat flag | 311 `incident_address`, lat/lon |
-| District | 59 | KPI and repeat counts by day, descriptor counts, refuse tonnage, static-driver components, forecasts and SHAP | 311 `community_board`, PLUTO, DOHMH, DSNY, DOB, the model |
+| Site | 9,580 addresses with requests in the last 28 days; 857,455 lot addresses in the directory | Its recent requests: KPI, descriptor, day, repeat flag | 311 `incident_address`, `bbl`, PLUTO addresses |
+| Block | 28,737 | KPI counts by day for the last 13 weeks; traits (units, lots, restaurants, baskets, vacant land, building mix); its chance of a call of each type in the last, current and next 28 days, with each factor's contribution | PLUTO, 311 `bbl`, DOHMH, DSNY, DOB, the model |
+| District | 59 | KPI and repeat counts by day, descriptor counts, refuse tonnage; its blocks added up (components, expected blocks, factor effects) | 311 `community_board`, DSNY, its blocks |
 | Borough | 5 | Nothing of its own; districts roll up into it | |
 | City | 1 | Weather, DSNY holidays, ASP days, moving days | Open-Meteo, calendar rules |
 
 | Placement rule | Detail |
 |---|---|
-| Requests | Belong to the district of their community board, the same rule as the model's targets. About 0.8% have no regular board and are left out |
-| Lots, restaurants, baskets, permits | Placed in districts by point-in-polygon |
-| Sites | A table, not graph nodes. The directory lists every address with a trash request since the data starts, so any can be located; request-level calls are published for the last 28 days only |
+| Requests to districts | By community board, as 311 reports them. About 0.8% have no regular board and are left out |
+| Requests to blocks | By the request's tax lot (`bbl`, 90.2%); otherwise the nearest lot within 60 m (9.4%), for counts only. The model learns from `bbl`-placed calls |
+| Blocks to districts | The district of most of the block's lots, so block totals can differ slightly from a district's |
+| Restaurants, permits | By `bbl`; baskets to the nearest lot |
+| Blocks and sites | Tables, not graph nodes; the chat looks up children with precomputed maps |
 | Roll-up | Values only roll up. A ratio rolls up its parts, then divides. A metric is never reported below the level it is measured on |
+
+Blocks are named by their two most common streets, for example "Summit Avenue & Ogden Avenue block"; names can repeat (an intersection has four corners), so each block also has an id such as `BX-02524`.
 
 ### KPIs
 
-All six are counts of 311 requests, measured by district and day and rolled up by sum; a site has its own counts for the recent window. "Worst" and "best" questions rank places by calls per 1,000 residential units over the same window.
+All six are counts of 311 requests, measured by district and day and by block and day, and rolled up by sum; a site has its own counts for the recent window. "Worst" and "best" questions rank districts and boroughs by calls per 1,000 residential units, and blocks and addresses by count, over the rolling month.
 
 | KPI | Complaint types | What the calls are (2025 descriptor shares) | 2025 | 2026 to Nov 15 |
 |---|---|---|---|---|
-| Dirty condition | Dirty Condition | Trash on street or sidewalk 90%; dog waste, dirt, glass, syringes | 61,047 | 64,479 |
-| Illegal dumping | Illegal Dumping | Removal request 89%, chronic dumping 11% | 39,002 | 35,008 |
+| Dirty condition | Dirty Condition | Trash on street or sidewalk 90%; dog waste, dirt, glass, syringes | 60,583 | 63,839 |
+| Illegal dumping | Illegal Dumping | Removal request 89%, chronic dumping 11% | 38,455 | 34,388 |
 | Missed collection | Missed Collection | Trash 29%, compost 27%, recycling 27%, bulky 17% | 42,977 | 31,166 |
-| Residential disposal | Residential Disposal Complaint | Not secure 33%, not separated 18%, set out too early or late 14%, left at another residence 11%, bin not used 11% | 16,392 | 12,422 |
-| Litter basket | Litter Basket Complaint, Litter Basket Request | Overflowing or misused; new or replacement basket | 5,316 | 5,200 |
-| Commercial waste | Dumpster Complaint, Commercial Disposal Complaint | Overflowing or blocking dumpster; business waste left out | 3,637 | 3,425 |
+| Residential disposal | Residential Disposal Complaint | Not secure 33%, not separated 18%, set out too early or late 14%, left at another residence 11%, bin not used 11% | 16,336 | 12,390 |
+| Litter basket | Litter Basket Complaint, Litter Basket Request | Overflowing or misused; new or replacement basket | 5,273 | 5,157 |
+| Commercial waste | Dumpster Complaint, Commercial Disposal Complaint | Overflowing or blocking dumpster; business waste left out | 3,617 | 3,398 |
 
 ### Drivers
 
-Every driver is a feature of the weekly model; candidates that didn't help the model were removed (§3). "Lever" means DSNY or the City controls it; "context" means it explains a change but can't be pulled. Static drivers don't change within the data, so they set a district's level.
+Every driver is a factor of the block model. "Lever" means DSNY or the City controls it; "context" means it explains a change but can't be pulled. Static drivers don't change within the data, so they set a block's level.
 
 | Driver | Definition | Level | Grain | Roll-up | Source | Lever or context |
 |---|---|---|---|---|---|---|
-| Small-building share | Residential units in 1–9 unit buildings ÷ all residential units | District | Static | Ratio | PLUTO | Context |
-| Restaurants | Restaurants per 1,000 residential units | District | Static | Ratio | DOHMH | Context |
-| Vacant or industrial land | Vacant or industrial tax lots ÷ all lots | District | Static | Ratio | PLUTO | Context |
-| Litter baskets | Baskets per km² of land | District | Static | Ratio | DSNY | Lever |
+| Small-building share | Residential units in 1–9 unit buildings ÷ all residential units | Block | Static | Ratio | PLUTO | Context |
+| Restaurants | Restaurants per 1,000 residential units (the model uses the count on the block) | Block | Static | Ratio | DOHMH | Context |
+| Vacant or industrial land | Vacant or industrial tax lots ÷ all lots | Block | Static | Ratio | PLUTO | Context |
+| Litter baskets | Baskets per km² of lot area (the model uses the count on the block) | Block | Static | Ratio | DSNY | Lever |
 | Refuse tonnage | Refuse tons per residential unit, last published month (about six weeks back) | District | Month | Sum | DSNY | Context |
 | Temperature | Mean daily high at Central Park, previous week (°C) | City | Day | Mean | Open-Meteo | Context |
-| Rainfall | Rainfall at Central Park, previous week (mm) | City | Day | Sum | Open-Meteo | Context |
+| Rainfall | Rainfall at Central Park, previous 4 weeks (mm) | City | Day | Sum | Open-Meteo | Context |
 | Wind | Mean daily maximum wind, previous week (km/h) | City | Day | Mean | Open-Meteo | Context |
 | Snowfall | Snowfall at Central Park, previous week (cm) | City | Day | Sum | Open-Meteo | Context |
-| Moving days | Days on the last 2 or first 3 days of a month | City | Day | Sum | Calendar rule | Context |
-| DSNY holidays | No-collection holidays (New Year, Memorial Day, July 4, Labor Day, Thanksgiving, Christmas) | City | Day | Max | DSNY notices | Lever |
-| ASP suspension days | Weekdays with alternate side parking suspended that aren't DSNY holidays | City | Day | Max | DOT ASP calendars | Lever |
-| Construction permits | DOB NOW permits issued, previous 4 weeks | District | Day | Sum | DOB | Context |
+| Moving days | Days on the last 2 or first 3 days of a month, in the first week of the 28 days | City | Day | Sum | Calendar rule | Context |
+| DSNY holidays | No-collection holidays (New Year, Memorial Day, July 4, Labor Day, Thanksgiving, Christmas) in the 28 days | City | Day | Max | DSNY notices | Lever |
+| ASP suspension days | Weekdays with alternate side parking suspended that aren't DSNY holidays, in the 28 days | City | Day | Max | DOT ASP calendars | Lever |
+| Construction permits | DOB NOW permits issued on the block, previous 13 weeks | Block | Day | Sum | DOB | Context |
 
 ### Components
 
-These exist only as parts of a driver ratio.
+These exist only as parts of a driver ratio, measured on blocks and summed upward.
 
 | Component | Part of |
 |---|---|
 | Small-building units, residential units | Small-building share; residential units are also the denominator for calls per 1,000 units |
 | Restaurant count | Restaurants |
 | Vacant or industrial lots, all lots | Vacant or industrial land |
-| Basket count, land area | Litter baskets |
+| Basket count, lot area | Litter baskets |
 
 ### Naming
 
@@ -181,20 +192,24 @@ Each id has a `name` in `parameters_insights.yml`. The chat shows only names and
 
 ```mermaid
 flowchart LR
-  RAW["raw<br/>full pull of every source"] --> AGG["intermediate: aggregates<br/>places, calls, sites, recent calls,<br/>daily observations, descriptors,<br/>monthly tonnage, context events, calendar"]
-  RAW --> FEAT["intermediate: features<br/>district x week spine,<br/>one block per driver, assembled"]
-  FEAT --> MODEL["model<br/>fit, validate, SHAP, score"]
-  AGG --> FINAL["final<br/>KG tables, insights table,<br/>driver links, meta"]
-  MODEL --> FINAL
+  RAW["raw<br/>full pull of every source"] --> AGG["intermediate<br/>blocks, addresses, calls, sites,<br/>block and district counts, descriptors,<br/>tonnage, context events, calendar,<br/>model inputs"]
+  AGG --> TRAIN["train (weekly)<br/>fit, SHAP sample, beeswarms"]
+  AGG --> SCORE["score (nightly)<br/>every block x type x period"]
+  TRAIN --> SCORE
+  AGG --> VAL["validate (manual)<br/>held-out blocks"]
+  SCORE --> FINAL["final<br/>KG tables, block and place scores,<br/>driver links, meta"]
+  TRAIN --> FINAL
   FINAL --> CHAT["chat<br/>reads final only"]
 ```
 
 | Stage | Pipeline | Builds | Writes |
 |---|---|---|---|
 | 1 | `raw` | A full pull of every source in §1 | `raw_*` in `data/01_raw` |
-| 2 | `intermediate` | **Aggregates:** the KG tables (places, calls with site and repeat flag, site directory, recent request-level calls, daily observations and descriptors by district, monthly tonnage, context events, daily calendar). **Features:** the feature map, the district × week spine with targets, one block per driver, assembled and checked | `int_*` in `data/02_intermediate` |
-| 3 | `model` | Fit, three-way validation, SHAP beeswarms, a score for every district-week | `model_*` in `data/03_model` |
-| 4 | `final` | The insights table, driver links and meta, plus the KG tables the chat reads | `final_*` in `data/04_final` |
+| 2 | `intermediate` | The KG tables (blocks, address directory, places, calls with block and repeat flag, sites, recent calls, block-day and district-day counts, descriptors, monthly tonnage, context events, calendar), the feature map and the model inputs (sorted call and permit keys, weather, calendar, tonnage, block traits) | `int_*` in `data/02_intermediate` |
+| 3 | `train` | Fit on a 10% sample, a SHAP sample of 40,000 rows per type, beeswarms. Runs on Mondays or when no model exists | `model`, `model_shap_*` in `data/03_model` |
+| 4 | `score` | Chances and factor contributions for every block, type and period (previous month, month, next 28 days) | `model_block_scores` |
+| 5 | `final` | Business rules, block and place scores, place explanations, driver links and meta, plus the KG tables the chat reads | `final_*` in `data/04_final` |
+| — | `validate` | Three held-out-block splits against the baseline; run by hand after a model change | `model_validation_*` |
 
 ## 3. Model, features and business rules
 
@@ -202,73 +217,85 @@ flowchart LR
 
 | Item | Value |
 |---|---|
-| Algorithm | Multi-output XGBoost (one tree per output) |
-| Target | Each district's weekly count of each of the six call types, on the log scale |
-| Features | 47 |
-| Training | Every complete week since 2025-02-03 |
-| Forecast | The week after the data ends |
-| Explanation | SHAP values for every district, week, KPI and feature |
+| Algorithm | One pooled XGBoost binary classifier for all six call types |
+| Rows | A block, a model week *t* and a call type |
+| Target | At least one call of that type on the block in the 28 days from *t* |
+| Features | 91, all known before *t* (calendar days in the window are known in advance) |
+| Training | A uniform 10% sample of every week from 2023-01-02 to 2026-10-19: 3,431,469 rows. Retrained weekly |
+| Scores | Every block's chance for each type in three periods: previous month, month (the last two runs of 4 weeks) and the next 28 days |
+| Explanation | SHAP values summed by factor, turned into chance points: `c = σ(m) − σ(m − φ)` |
 
 ### Features
 
-Built in [src/insights/pipelines/intermediate/features.py](src/insights/pipelines/intermediate/features.py):
+Built in [src/insights/pipelines/intermediate/features.py](src/insights/pipelines/intermediate/features.py). Calls and permits are kept as sorted `entity × weeks + week` keys, so any count over any window is two `searchsorted` lookups, and `materialize` builds the feature matrix for any rows on demand. Training streams it through an `xgb.DataIter` into a `QuantileDMatrix`, so it fits in 4 GB.
 
-| Step | What it does |
+| Factor | Features |
 |---|---|
-| `feature_spine` | Every district and week, with the six targets |
-| One block per driver or group | Adds that factor's `ft_` columns; listed in `FEATURE_BLOCKS`, each saved as `int_ft_<factor>` |
-| `assemble_features` | Joins the blocks and refuses a mismatch with `feature_map`: a factor with no block, a block for an unmapped factor, or a column belonging to another factor |
+| Weather | Temperature, rain, wind and snow over the previous week and 4 weeks |
+| Calendar | DSNY holidays, ASP days and moving days in the 28 days from *t* and in its first week |
+| Construction permits | On the block and in its neighbourhood (the 3 × 3 150 m cells around it), previous 13 weeks |
+| Refuse tonnage | The district's tons per unit, latest published month |
+| Block traits | Small-building share, vacant or industrial land, restaurants (block and neighbourhood), baskets |
+| Size and land use | 25 traits: units, lots, buildings, floor areas by use, building-type shares, tallest building, year built, cell density |
+| Prior trends | Calls of the row's type and of other types on the block (1, 4, 13, 52 weeks and weeks since the last), in its cell and neighbourhood, and in its district |
+| Call type, time of year | One-hot type; month and week of year |
 
-**To add a driver:** write its block function, add it to `FEATURE_BLOCKS`, and map its features in `parameters_insights.yml` (model_features).
+**To add a driver:** write its function, add it to `FEATURE_BLOCKS`, and map its features in `parameters_insights.yml` (model_features).
 
 ### Factor roles
 
 Every factor has one role, which sets how the chat words it. The chat states factors as causes and never mentions a model.
 
-| Role | Factors | Features | How the chat words it |
-|---|---|---|---|
-| Driver | Weather, DSNY holidays, ASP days, moving days, refuse tonnage, permits | One or two per driver | A condition in the period that raised or lowered calls, with its push |
-| Baseline | Small-building share, restaurants, vacant or industrial land, baskets, district size | `ft_log_residential_units`, `ft_units_per_km2` and the static drivers | **Typical conditions of the district**: why its level is higher or lower ("due to"), with its value against the median district. Never a change, never "adds" |
-| Prior trend | Prior trends | `ft_{kpi}_last_week`, `_mean_4w`, `_mean_13w`, `_year_ago_3w`, `_repeat_share_4w` | Never shown: a KPI's own history doesn't explain it |
-| Season | Time of year | `ft_month`, `ft_week_of_year` | The time of year |
+| Role | Factors | How the chat words it |
+|---|---|---|
+| Driver | Weather, DSNY holidays, ASP days, moving days, refuse tonnage, permits | A condition in the period that raised or lowered the chance: chance points for a block, blocks expected to get a call for a place |
+| Baseline | Small-building share, restaurants, vacant or industrial land, baskets, size and land use | **Typical conditions of the block**: why its chance is higher or lower ("due to"), with its value against the median block in its district. Never a change, never "adds" |
+| Prior trend, call type | Recent calls on the block and around it; the call type | Never shown: a KPI's own history doesn't explain it |
+| Season | Time of year | The time of year |
 
 ### Validation
 
-Three schemes, each against two naive baselines. The score is normalised MAE, where lower is better.
+Three splits each hold out 20% of blocks. The model trains on the other blocks and is scored on the held-out blocks in 13 test weeks, against a baseline that ranks blocks by their calls of the same type in the previous 13 weeks. Average precision rewards ranking the blocks that do get a call at the top; higher is better.
 
-| Scheme | Model | Naive: 4-week mean | Naive: last week |
-|---|---|---|---|
-| Future weeks | **0.499** | 0.520 | 0.618 |
-| Held-out districts | **0.464** | 0.507 | 0.596 |
-| Random rows | **0.450** | 0.507 | 0.595 |
+| Call type | Base rate | Average precision: model | Baseline | Top 200 blocks with a call: model | Baseline |
+|---|---|---|---|---|---|
+| Dirty condition | 11.1% | **0.427** | 0.386 | **62.8%** | 58.6% |
+| Illegal dumping | 7.3% | **0.255** | 0.217 | **37.0%** | 33.3% |
+| Missed collection | 8.4% | **0.236** | 0.207 | **34.5%** | 31.5% |
+| Residential disposal | 3.0% | **0.181** | 0.149 | **22.6%** | 20.6% |
+| Litter basket | 1.0% | **0.096** | 0.063 | **8.8%** | 7.3% |
+| Commercial waste | 0.9% | **0.103** | 0.074 | **8.4%** | 7.2% |
 
-![Model against naive baselines by validation scheme](docs/images/validation.png)
+![Held-out blocks: model against the baseline](docs/images/validation.png)
 
-The model beats both baselines in every scheme.
+The model beats the baseline for every call type, by 10–52% in average precision. Chances are calibrated: summed over held-out blocks they come within 2–10% of the blocks that got a call each week, which is what lets places add up their blocks.
 
 ### Driver links
 
-`final_driver_links` gives each factor's link to each KPI:
+`final_driver_links` gives each shown factor's link to each KPI:
 
 | Field | Meaning |
 |---|---|
-| Push | Mean absolute SHAP value, summed over the factor's features, as a percent push on the prediction |
-| Direction | `+` if weeks with higher values get higher predictions, `-` if lower, otherwise mixed |
+| Typical push | Mean of \|c / (p − c)\| over a SHAP sample of training weeks: how much the factor usually moves a block's chance, as a percent of the chance without it |
+| Direction | `+` if higher values raise the chance, `-` if they lower it, otherwise mixed (drivers only) |
 
-![Mean push on the prediction by factor and call type](docs/images/drivers_by_call_type.png)
+![Typical push on a block's chance by factor and call type](docs/images/drivers_by_call_type.png)
 
-Prior trends dominate every call type. Among the factors the chat shows, the clearest links are:
+Prior trends carry most of each prediction and are left out of this chart. Among the factors the chat shows:
 
-| Factor | Strongest on |
-|---|---|
-| Snowfall, DSNY holidays, ASP days | Missed collection |
-| Rainfall | Residential disposal |
-| Construction permits | Commercial waste |
-| Small-building share | Missed collection, residential disposal, illegal dumping |
+| Factor | Typical push | Strongest on |
+|---|---|---|
+| Size and land use of the block | 26–38% | Every type, most for commercial waste and litter baskets |
+| Time of year | 8–10% | Every type |
+| Temperature | 2–5% (warmer raises) | Litter baskets, dirty condition |
+| Litter baskets | 10% for litter baskets, 1–3% otherwise | Litter baskets |
+| Restaurants | 4% for commercial waste | Commercial waste, litter baskets |
+| Refuse tonnage | 1.5–2.5% (more tonnage lowers) | Litter baskets, missed collection |
+| Calendar (holidays, ASP days, moving days) | Under 0.5% | Missed collection |
 
 ### SHAP by call type
 
-Each feature's SHAP values across every district-week. Colour shows the feature's value; position shows the push on the prediction (log scale).
+Each feature's SHAP values over the SHAP sample. Colour shows the feature's value; position shows the push on the log-odds of a call.
 
 | | |
 |---|---|
@@ -278,59 +305,56 @@ Each feature's SHAP values across every district-week. Colour shows the feature'
 
 ### Business rules: which contributions are surfaced
 
-Every contribution stays in the insights table. The `final` stage marks it `surfaced`, with a `surface_reason`, only if it is:
-1. **Contributing:** its push is at least `min_effect_pct`, 1%, about the median absolute push of all driver contributions.
-2. **Logical,** for drivers with a rule:
+Every contribution stays in the block scores. The `final` stage marks it surfaced only if it is:
+1. **Contributing:** its relative push is at least `min_effect_pct`, 1%, about the median of all driver and baseline contributions.
+2. **Logical,** for factors with a rule:
 
-| Driver | Rule | Why |
+| Factor | Rule | Why |
 |---|---|---|
-| Moving days, DSNY holidays, ASP days, snowfall | **Present** in the period, and pushing its **logical direction**: moving days and ASP days up, holidays down, light snow (up to 3 cm) up, heavy snow down | Absence pushes too (no snow: missed collection +6.8%), and absence isn't a reason. Against-direction pushes don't make sense |
-| Rainfall, temperature, wind | **Unusual:** at or below the 20th, or at or above the 80th, percentile of weekly values | Effects concentrate in dry or wet, cold or hot, calm or windy weeks |
-| Construction permits | **Unusual:** bottom or top fifth of 4-week permits (about 108 or 315) | Commercial waste rises steadily with permits |
-| Small-building share, restaurants, vacant or industrial land, baskets | **Matches the district's level:** a push up only if the district has at least the median district's amount, a push down only if at most | Up to 70% of pushes pointed against the district's own value, which would say a district is high because of something it has little of |
-| Refuse tonnage, district size | Contributing only | No clear pattern across their range |
+| Moving days, DSNY holidays, ASP days, permits | **Present** in the period and pushing their **logical direction**: holidays down; moving days, ASP days and permits up | Absence pushes too, and absence isn't a reason |
+| Snowfall | Present: up only up to 10 cm, down above | Moderate snow delays pickups; heavy snow suspends collection and reporting |
+| Temperature, rainfall, wind | **Unusual:** below about the 20th or above the 80th percentile of weekly values | Effects concentrate in cold or hot weeks; rain and wind are under review (see [docs/DS.md](docs/DS.md)) |
+| Refuse tonnage | Unusual, and up only when high | The only logical direction |
+| Small-building share, restaurants, vacant or industrial land, baskets | **Matches the block's level:** a push up only if the block has more than the median block in its district, a push down only if less | Says a block is high because of something it has more of |
+| Size and land use | Contributing only | |
 
 | How the chat applies the rules | |
 |---|---|
-| A district | Counts a driver only where it is surfaced |
-| A borough or the city | Uses only the districts where the driver passed |
-| A change between periods | The driver must pass in either period. A driver with a direction must also be present now, and the change must go its way, so the rebound after a holiday isn't credited to the holiday |
+| A block | Its surfaced contributions, as raising and lowering lists in chance points |
+| A district, borough or the city | Surfaced contributions summed over its blocks, as expected blocks; a factor is named if it adds or removes at least 0.5 |
+| A change between periods | The factor must pass in either period. A factor with a direction must also be present now, and the change must go its way, so the rebound after a holiday isn't credited to the holiday. Typical conditions never explain a change |
 | Time of year | Always kept |
 
-The rules and thresholds are in `parameters_insights.yml` (driver_rules); the analysis is in [notebooks/driver_rules.ipynb](notebooks/driver_rules.ipynb).
+The rules and thresholds are in `parameters_insights.yml` (driver_rules); the analysis is in [notebooks/block_rules.ipynb](notebooks/block_rules.ipynb).
 
-### Drivers tested and removed
+### The published scores
 
-Eight candidates didn't improve the forecast on future weeks or held-out districts: reporting propensity, disorder, commercial lot share, pickups per week, permitted events, neighbouring districts' dumping, DSNY summonses and holiday season ([docs/NOTES.md](docs/NOTES.md)).
-
-### The insights table
-
-`final_insights` has 3,078,030 rows: one per district, grain (week or month), period, KPI and feature.
-
-| Column | Meaning |
-|---|---|
-| `district`, `grain`, `period_start`, `period_end`, `is_forecast` | Where and when; the forecast week has no actual count |
-| `kpi`, `actual`, `predicted` | The call type and its counts; for a month, 4-week sums |
-| `feature`, `factor`, `factor_type` | The feature and its SHAP label: the driver or group and its role |
-| `value`, `shap` | The feature's value and push; for a month, the 4-week mean, and for `shap` the mean weighted by predicted count |
-| `surfaced`, `surface_reason` | Whether the business rules let the chat use it, and why not |
+| Table | Rows | Holds |
+|---|---|---|
+| `final_block_scores` | 517,266 | Per block, type and period: chance, calls, and each shown factor's contribution, surfaced flag and value |
+| `final_place_scores` | 1,170 | Per district, borough and city, type and period: blocks, blocks expected to get a call (the sum of chances), blocks that got one |
+| `final_place_explain` | 19,500 | Per place, type, view (level or change, this month or next) and factor: expected blocks added or removed, and blocks pushed |
+| `final_driver_links` | 90 | Per factor and type: typical push, direction, rank |
 
 ## 4. Chat
 
 ### How it answers
 
-Short and plain, in at most three sentences: what is happening, with its measure and the comparison, then why. For example:
+Short and plain, in at most three sentences: what is happening, with its measure and the comparison, then why. Blocks are named by their streets, districts by neighbourhood. Two answers from the latest eval:
 
-> Throgs Neck, Co-op City is the worst area for illegal dumping in the Bronx, 1.64 calls per 1,000 residential units over the four weeks ending November 15 against a Bronx median of 0.68. This is mostly due to its high share of units in small buildings (0.47 against 0.40 in the typical district), where residents set bags out at the curb themselves, and its vacant or industrial land, which attracts illegal dumping.
+> The Summit Avenue and Ogden Avenue block in Highbridge/Concourse (Bronx 4) has the most illegal dumping calls in the Bronx this month, with 13 calls, which is 27.14 per 1,000 residential units. That is far above the median block in its district, which has 0 calls per 1,000 units. This is due to its typical conditions: 479 residential units against 309 for the median block in its district, and 2 litter baskets against 1.
+
+> About 602 of Brooklyn's 7,598 blocks are expected to get a missed collection call in the next 28 days, compared with 665 expected over the last 4 weeks, when 619 blocks did get a call. The drop comes from the time of year, which removes about 15 expected blocks, and from rainfall (47.3 mm at Central Park over the previous 4 weeks), which removes about 9. Rain changes how well bags hold up on the curb and how much time people spend outdoors.
 
 | Rule | Detail |
 |---|---|
 | Direction | Every explanation comes as `raising` and `lowering` lists; the answer uses only the one that matches the question |
-| Conditions in the period | Come with their push and how they changed (`value_change`) |
-| Typical conditions | Come with the district's value against the median district, worded "due to", with no size |
+| What lies ahead | A block's chance of a call in the next 28 days; for a district, borough or the city, the blocks expected to get a call and its most likely blocks. "How many calls next week" gets a plain count outlook: last week and the 4-week weekly average |
+| Conditions in the period | Come with their value, their size (chance points for a block, expected blocks for a place) and how they changed (`value_change`) |
+| Typical conditions | Come with the block's value against the median block in its district, worded "due to", with no size |
 | Reasons | Each factor has a short reason (`explains` in `parameters_insights.yml`) |
-| Left out | A KPI's prior or rolling history, earlier windows unless the question asks about a change, rival places for a "worst" question, quotation marks, any mention of a model |
-| Style editor | A second pass rewrites every answer to these rules and streams it; a check repairs any answer with quotes, "model", "predicted" or "typical volume" |
+| Left out | A KPI's prior or rolling history, earlier windows unless the question asks about a change, rival places or blocks for a "worst" question, quotation marks, any mention of a model, the word "risk" |
+| Style editor | A second pass rewrites every answer to these rules and streams it; a check repairs any answer with quotes, "model", "predicted", "risk" or "typical volume" |
 
 The agent runs `claude-sonnet-5-5`; the eval grader runs `claude-opus-5-5`.
 
@@ -339,18 +363,19 @@ The agent runs `claude-sonnet-5-5`; the eval grader runs `claude-opus-5-5`.
 | Tool | What it does |
 |---|---|
 | `load_skill(name)` | Loads a workflow; always the first call |
-| `describe_schema()` | Levels, KPIs, drivers and groups, comparison periods, model weeks and validation |
+| `describe_schema()` | Levels, KPIs, drivers and roles, comparison periods, the outlook periods and accuracy on held-out blocks |
 | `find_metrics(text)` | Maps a phrase ("dumping", "missed pickup", "snow") to a KPI or driver |
-| `describe_metric(metric)` | For a KPI: complaint types, descriptors and drivers. For a driver: grain, roll-up and the KPIs it moves, with whether more means more or fewer calls |
-| `find_entities(name, type, scope)` | Finds a district or borough by name, neighbourhood or code ("Bushwick", "BK 4", "304") |
-| `get_entity(entity_id)` | Where a place or site sits and its static driver values; for a site, its recent requests |
-| `locate_address(address)` | Finds an address in the site directory: its district and recent requests |
+| `describe_metric(metric)` | For a KPI: complaint types, descriptors, coverage, known breaks and its drivers by typical push. For a driver: grain, roll-up and the KPIs it moves |
+| `find_entities(name, type, scope)` | Finds a district or borough by name, neighbourhood or code ("Bushwick", "BK 4"), or blocks by streets ("Ogden Ave and Woodycrest Ave") or id ("Brooklyn block 3212") |
+| `get_entity(entity_id)` | Where a place, block or site sits and its typical conditions; for a block, traits against the median block in its district, its chance of each call type and its recent calls |
+| `locate_address(address)` | Finds an address in the lot directory (or the nearest listed house number), its block and district, and any sites with recent requests |
 | `get_metric_series(entity, metric, start, end, grain)` | A KPI or driver over time, optionally by descriptor |
 | `compare_kpi(entity, kpi, period, end_date)` | Rolling week or month against the one before, and calls per 1,000 units |
-| `rank_entities_by_change(kpi, level, scope, period, by)` | Districts or boroughs ranked by change, rate or count; sites ranked inside a scope for the recent window |
-| `diagnose_entity(entity, kpi, period, end_date)` | Explains a change (`change_explained`) or a level against peers (`level_explained`) |
-| `get_forecast(entity, kpi, view)` | Next week's expected count and the drivers behind it, against the last 4 weeks or the typical level |
-| `list_drivers(kpi or driver, entity, period, end_date)` | What raises a KPI in a place and period, or the districts a driver raises most |
+| `rank_entities_by_change(kpi, level, scope, period, by)` | Districts, boroughs or blocks ranked by change, rate or count; sites ranked inside a scope for the recent window |
+| `rank_blocks_by_chance(kpi, scope, n)` | The blocks most likely to get a call in the next 28 days, and the blocks expected to get one |
+| `diagnose_entity(entity, kpi, period, end_date)` | Explains a change (`change_explained`) or a level against peers (`level_explained`): a block against the blocks in its district, a district against its borough |
+| `get_forecast(entity, kpi, view)` | The next 28 days for a block or place, with the conditions behind it and the plain count outlook |
+| `list_drivers(kpi or driver, entity, period)` | What raises a KPI in a place or block this month or over the next 28 days, or where a driver raises calls most (districts, or blocks in a district) |
 | `list_requests(entity, kpi, start, end, n)` | Request-level calls in the recent window: descriptors, top sites, repeat share, a sample |
 | `list_context_events(entity, start, end)` | DSNY holidays, ASP days, snow, heavy rain and heat days, and 311 data breaks |
 
@@ -359,12 +384,12 @@ The agent runs `claude-sonnet-5-5`; the eval grader runs `claude-opus-5-5`.
 | Skill | Use for | Main tools |
 |---|---|---|
 | summarize-changes | "What changed this week?" | `rank_entities_by_change`, `compare_kpi` |
-| locate | "Where is dumping up?", from boroughs to addresses | `rank_entities_by_change`, `find_entities` |
-| explain-drivers | Why a KPI rose, fell or is high; what pushes it; which districts a driver affects; holidays and storms | `diagnose_entity`, `list_drivers`, `describe_metric`, `list_context_events` |
-| forecast-next-week | "What is expected next week in BX 4, and why?" | `get_forecast`, `list_drivers` |
-| drill-to-address | "What is going on at this address?" | `locate_address`, `get_entity`, `list_requests` |
-| entity-lookup | Where a place sits, its building mix, restaurants and baskets | `get_entity`, `locate_address` |
-| trust-and-lineage | Definitions, sources, freshness and known breaks | `describe_metric`, `describe_schema` |
+| locate | "Where is dumping up?", "the worst block in the Bronx", from boroughs to blocks and addresses | `rank_entities_by_change`, `find_entities` |
+| explain-drivers | Why a KPI rose, fell or is high; what pushes it; where a driver raises calls; holidays and storms | `diagnose_entity`, `list_drivers`, `describe_metric`, `list_context_events` |
+| forecast-next-month | "Which blocks are most likely to get calls?", "What is expected next month?", "How many calls next week?" | `rank_blocks_by_chance`, `get_forecast`, `list_drivers` |
+| drill-to-address | "What is going on at this address or on this block?" | `locate_address`, `get_entity`, `list_requests` |
+| entity-lookup | Where a place or block sits, its building mix, restaurants and baskets | `get_entity`, `find_entities`, `locate_address` |
+| trust-and-lineage | Definitions, sources, freshness, accuracy and known breaks | `describe_metric`, `describe_schema` |
 
 ### The web page
 
@@ -373,7 +398,7 @@ The agent runs `claude-sonnet-5-5`; the eval grader runs `claude-opus-5-5`.
 | Feature | Detail |
 |---|---|
 | PIN | Locked behind a PIN (`CHAT_PIN`); 3 wrong PINs lock an IP out for 24 hours |
-| Streaming | Shows progress lines while the agent works ("Finding the place"), then streams the answer |
+| Streaming | Shows progress lines while the agent works ("Finding the likeliest blocks"), then streams the answer |
 | Conversations | Keeps the last 6 turns per browser; Reset starts a new conversation |
 | Concurrency | Several visitors can chat at once |
 | Logs | One JSON file per turn under `logs/chat/<date>/`: question, draft and final answer, tool calls, tokens, cost and time |
@@ -383,7 +408,7 @@ The agent runs `claude-sonnet-5-5`; the eval grader runs `claude-opus-5-5`.
 ```bash
 .venv/bin/python -m chat.web # the web page on http://127.0.0.1:8080 (set PORT to change)
 .venv/bin/python -m chat.run --chat # multi-turn chat in the terminal (--trace shows tool calls)
-.venv/bin/python -m chat.run --ask "Why is dumping high in BK 5?" # one ungraded question
+.venv/bin/python -m chat.run --ask "Which blocks in Bushwick are most likely to get dumping calls?" # one ungraded question
 .venv/bin/python -m chat.run # the eval: eval/experiments.yaml through the agent and grader
 .venv/bin/python -m chat.run --only 4 7 # selected questions
 ```
@@ -392,30 +417,31 @@ The API key comes from `ANTHROPIC_KEY`, or locally from the keys file named in `
 
 ### Validation
 
-The eval ([eval/experiments.yaml](eval/experiments.yaml)) has 18 questions, each with the expected answer written from the tool outputs. The agent (`claude-sonnet-5-5`) answers each one. A grader (`claude-opus-5-5`) then marks it pass or fail: is it correct and complete, is it grounded in the tool results, and does it follow the answer style? Skill routing is checked in code. The latest run, after the address-ranking fix:
+The eval ([eval/experiments.yaml](eval/experiments.yaml)) has 21 questions at place, block and address level, each with the expected answer written from the tool outputs. The agent (`claude-sonnet-5-5`) answers each one. A grader (`claude-opus-5-5`) then marks it pass or fail: is it correct and complete, is it grounded in the tool results, and does it follow the answer style? Skill routing is checked in code. The latest full run, the first on the block model:
 
 | Skill | Example question | Questions | Passed |
 |---|---|---|---|
 | summarize-changes | What changed the most this week? | 1 | 1 |
-| locate | What is the worst address for illegal dumping in the city? | 3 | 3 |
-| explain-drivers | Why is illegal dumping so high in East New York compared with other Brooklyn districts? | 8 | 8 |
-| forecast-next-week | What is expected for missed collection in Staten Island 1 next week, and why? | 2 | 2 |
-| drill-to-address | What's going on at 957 Woodycrest Avenue in the Bronx? | 2 | 2 |
+| locate | What is the worst block for illegal dumping in the Bronx this month? | 4 | 4 |
+| explain-drivers | Why is illegal dumping so high in East New York compared with other Brooklyn districts? | 6 | 3 |
+| forecast-next-month | Which blocks in Bushwick are most likely to get illegal dumping calls next month? | 5 | 3 |
+| drill-to-address | What's going on at the Ogden Avenue and Woodycrest Avenue block in Highbridge? | 2 | 1 |
+| entity-lookup | Which district does 1234 Broadway fall in, and has it had trash complaints recently? | 1 | 1 |
 | trust-and-lineage | How many rat complaints were there in Harlem last month? (declines: not a trash KPI) | 2 | 2 |
-| **Total** | | **18** | **18** |
+| **Total** | | **21** | **15** |
 
 | Measure | Result |
 |---|---|
-| Answers passed | 18 of 18 |
-| Skill routed correctly | 18 of 18 |
-| Tool calls per question | 2.9 on average; 1 recoverable tool error in 52 calls |
-| Time per question | 5.9 s median, 8.2 s at most |
-| Cost per question | $0.055 for the agent, plus $0.016 for the grader |
+| Answers passed | 15 of 21 |
+| Skill routed correctly | 20 of 21 |
+| Tool calls per question | 2.9 on average; no tool errors in 60 calls |
+| Time per question | 5.7 s median, 10.3 s at most |
+| Cost per question | $0.061 for the agent, plus $0.017 for the grader |
 
-Each question was run once, and the grader hasn't been checked against human labels. Earlier runs of the same set passed 14 and 16 of 17. The miss in the 16-of-17 run was an incomplete answer, not a wrong number: a ranking that didn't say how many districts the driver reached.
+All six misses were about answer style, not numbers: four named a factor pushing against the direction asked, or added a rival block or an earlier chance the question didn't ask for, and two left out a short reason or claimed a link the tools didn't give. The house style was tightened after this run (no factor named for the opposite direction, no runner-up or same-named block), and one expectation that wrongly required a single direction for "what drives missed collection" was fixed; neither change has been re-run yet. In partial re-runs while the block questions were being written, each of the 21 questions passed at least once. Each question was run once, and the grader hasn't been checked against human labels.
 
 On load, the chat checks the graph and refuses to start if:
-- a place has two parents;
+- a place has two parents, or a block or site points at an unknown district or block;
 - a driver has no feature or no link to any KPI;
 - a feature is mapped twice;
 - the links disagree with the feature map.
@@ -427,7 +453,7 @@ On load, the chat checks the graph and refuses to start if:
 ```mermaid
 flowchart LR
   subgraph fly["Fly.io"]
-    REF["trash-refresh<br/>machine started at midnight<br/>performance-2x, 4 GB<br/>kedro run --env fly"]
+    REF["trash-refresh<br/>machine started at midnight<br/>performance-2x, 4 GB<br/>scripts/nightly.sh"]
     CHAT["trash-chat<br/>FastAPI + Claude agent<br/>shared-cpu-2x, 2 GB<br/>stops when idle"]
   end
   GHA["GitHub Actions<br/>cron, 05:00 UTC"] -- "starts" --> REF
@@ -442,20 +468,34 @@ flowchart LR
 
 | Piece | Where | Detail |
 |---|---|---|
-| Nightly refresh | `trash-refresh` | Started at midnight New York time by a GitHub Actions cron (`.github/workflows/nightly-refresh.yml`). `scripts/nightly.sh` runs kedro with data through the last complete day (two days back), then calls the chat to reload |
+| Nightly refresh | `trash-refresh` | Started at midnight New York time by a GitHub Actions cron (`.github/workflows/nightly-refresh.yml`). `scripts/nightly.sh` runs `raw` and `intermediate` with data through the last complete day (two days back), `train` on Mondays or when no model exists, `validate` when no validation summary exists, then `score` and `final`, and calls the chat to reload |
 | Chat | `trash-chat` | One machine. It starts on the first visit, loads the final layer, and stops after 10 idle minutes |
 | Storage | Tigris (S3-compatible) | Every layer plus the logs. Each refresh replaces the previous data |
 | Image | `Dockerfile` | One image for both apps; CPU-only xgboost |
 
-Measured peak memory is about 2.0 GB for the refresh and 1.0 GB for the chat. Setup, secrets, operations and costs are in [docs/DEPLOY.md](docs/DEPLOY.md).
+Measured locally with 2 threads, as on Fly:
+
+| Stage | Time | Peak memory |
+|---|---|---|
+| `raw` | 9 min 41 s | 1.6 GB |
+| `intermediate` | 50 s | 1.9 GB |
+| `train` (Mondays) | 8 min | 2.4 GB |
+| `score` | 5 min 32 s | 0.9 GB |
+| `final` | 10 s | 1.1 GB |
+| `validate` (by hand) | 9 min 43 s | 1.9 GB |
+| Chat at start | | 0.95 GB |
+
+A night takes about 16 minutes, or 24 with training, and the 4 GB refresh machine has headroom. [docs/DEPLOY.md](docs/DEPLOY.md) has diagrams of the deployment and the code in the image, a one-time start-up guide, and a maintenance guide (daily checks, code changes, routine tasks, troubleshooting, costs), with what each command does and why.
 
 ### Pipeline commands
 
 ```bash
-.venv/bin/kedro run # all four stages
-.venv/bin/kedro run --params "data_window.end=$(date -d '2 days ago' +%F)" # with the last complete day as the end
-.venv/bin/kedro run --pipelines intermediate,model,final # rebuild without pulling (about 70 s)
-.venv/bin/kedro run --nodes ft_snowfall_cm # one feature block
+.venv/bin/kedro run # raw, intermediate, score, final (the default; needs a trained model)
+.venv/bin/kedro run --pipelines train # retrain on the current inputs
+.venv/bin/kedro run --pipelines validate # held-out-block validation after a model change
+.venv/bin/kedro run --pipelines intermediate,score,final # rebuild without pulling
+.venv/bin/kedro run --pipelines final # republish final tables and business rules only
+sh scripts/nightly.sh # what the refresh machine runs, with the date window and the train and validate checks
 ```
 
 ### Configuration
@@ -466,9 +506,9 @@ All configuration is in `conf/`, read by both the refresh and the chat.
 |---|---|
 | `conf/base/globals.yml` | Where each layer and the logs live (local paths) |
 | `conf/base/catalog.yml` | Every dataset, in flow order: raw, intermediate, model, final |
-| `conf/base/parameters_insights.yml` | The refresh: data window and sources, places, calendar, metrics with readable names, model features and roles, model settings, `driver_rules` |
-| `conf/base/parameters_chat.yml` | The chat: agent and grader models, answer format, logs, tool defaults, web page settings |
-| `conf/fly/` | Fly overrides: every layer and the logs in the Tigris bucket, `xgb.n_jobs` |
+| `conf/base/parameters_insights.yml` | The refresh: data window and sources, places, blocks, calendar, metrics with readable names, model features and roles, `block_model`, `xgb`, `validation`, `driver_rules` |
+| `conf/base/parameters_chat.yml` | The chat: agent and grader models, answer format, logs, tool defaults (block rate threshold, minimum expected blocks), peer levels, web page settings |
+| `conf/fly/` | Fly overrides: every layer and the logs in the Tigris bucket, `xgb.nthread: 2` |
 | `conf/local/` (gitignored) | Local secrets: keys file path, PIN, Tigris and cron credentials |
 
 | Environment | Selected by | Data in |
@@ -482,12 +522,12 @@ All configuration is in `conf/`, read by both the refresh and the chat.
 
 | Path | Holds |
 |---|---|
-| `src/insights/` | The kedro package: `pipeline_registry.py` and `pipelines/raw`, `intermediate` (`aggregates.py`, `features.py`), `model`, `final` |
-| `src/chat/` | `conf.py`, `graph.py` (place tree, metrics, links, load checks), `store.py`, `analysis.py`, `model_view.py` (forecasts and attribution), `names.py`, `tools.py`, `agent.py`, `grader.py`, `run.py`, `skills/`, `web/` |
+| `src/insights/` | The kedro package: `pipeline_registry.py` and `pipelines/raw`, `intermediate` (`blocks.py`, `aggregates.py`, `features.py`), `model` (train, score, validate), `final` |
+| `src/chat/` | `conf.py`, `graph.py` (place tree, blocks, sites, metrics, links, load checks), `store.py`, `analysis.py`, `model_view.py` (block scores, place roll-ups, forecasts), `names.py`, `tools.py`, `agent.py`, `grader.py`, `run.py`, `skills/`, `web/` |
 | `conf/` | Configuration, above |
 | `scripts/`, `.github/workflows/` | `nightly.sh` (the refresh run), `deploy_refresh.sh` (rebuild the refresh machine) and `nightly-refresh.yml` (the midnight cron that starts it) |
 | `Dockerfile`, `fly.toml` | The image and the chat app |
-| `notebooks/` | `ml_model.ipynb` (features, validation, driver links, SHAP) and `driver_rules.ipynb` (the analysis behind the business rules) |
-| `eval/` | `experiments.yaml`: 18 questions with expected behaviour |
-| `docs/` | `DEPLOY.md`, `NOTES.md` (driver research), `images/` (the plots in this README) |
+| `notebooks/` | `block_model.ipynb` (features, validation, calibration, driver links, SHAP) and `block_rules.ipynb` (the analysis behind the business rules) |
+| `eval/` | `experiments.yaml`: 21 questions with expected behaviour |
+| `docs/` | `DS.md` (data, target and feature rules), `DEPLOY.md` (deployment), `images/` (the plots in this README) |
 | `data/`, `logs/` | Local data layers and run logs (gitignored) |

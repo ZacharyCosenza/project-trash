@@ -1,18 +1,28 @@
 from kedro.pipeline import Pipeline, node, pipeline
 
-from .nodes import cross_validate, plot_validation, score, shap_plots, summarise_validation, train_model
+from . import nodes as M
 
-DATA = {"features": "int_features", "metrics": "params:metrics", "feature_map": "int_feature_map"}
+INPUTS = ["int_block_inputs", "int_feature_map"]
 
 
-def create_pipeline(**kwargs) -> Pipeline:
-    """Stage 3: the model, its validation, its SHAP plots, and its scores (predictions and SHAP for every district-week)."""
+def create_train_pipeline(**kwargs) -> Pipeline:
+    """Weekly: fit the block model, draw its SHAP sample and beeswarms."""
     return pipeline([
-        node(train_model, {**DATA, "xgb_params": "params:xgb"}, "model", name="train_model"),
-        node(cross_validate, {**DATA, "xgb_params": "params:xgb", "validation": "params:validation"}, "model_validation_scores", name="cross_validate"),
-        node(summarise_validation, {"scores": "model_validation_scores", "metrics": "params:metrics", "validation": "params:validation"},
-             "model_validation_summary", name="summarise_validation"),
-        node(plot_validation, "model_validation_summary", "model_plot_validation", name="plot_validation"),
-        node(shap_plots, {"model": "model", **DATA}, "model_shap_plots", name="shap_plots"),
-        node(score, {"model": "model", **DATA}, "model_scores", name="score"),
+        node(M.train_model, [*INPUTS, "params:block_model", "params:xgb"], "model", name="train_model"),
+        node(M.shap_sample, ["model", *INPUTS, "params:block_model"], "model_shap_sample", name="shap_sample"),
+        node(M.shap_plots, ["model", *INPUTS], "model_shap_plots", name="shap_plots"),
+    ])
+
+
+def create_score_pipeline(**kwargs) -> Pipeline:
+    """Nightly: score every block and call type for the previous month, the month and the next 28 days."""
+    return pipeline([node(M.score, ["model", *INPUTS, "params:block_model"], "model_block_scores", name="score")])
+
+
+def create_validate_pipeline(**kwargs) -> Pipeline:
+    """On demand: held-out block splits against the 13-week baseline."""
+    return pipeline([
+        node(M.cross_validate, [*INPUTS, "params:block_model", "params:xgb", "params:validation"], "model_validation_scores", name="cross_validate"),
+        node(M.summarise_validation, ["model_validation_scores", "params:validation"], "model_validation_summary", name="summarise_validation"),
+        node(M.plot_validation, "model_validation_summary", "model_plot_validation", name="plot_validation"),
     ])

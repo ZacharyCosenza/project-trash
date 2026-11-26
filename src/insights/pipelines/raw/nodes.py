@@ -61,20 +61,9 @@ def pull_311_calls(data_window, ingest, metrics):
     return pd.concat(months, ignore_index=True)
 
 
-def pull_311_history(ingest, metrics):
-    """Daily trash counts by community board and complaint type before the window, read only as model lag history.
-    Aggregates time out over long spans, so one month per request."""
-    rows = []
-    for _, a, b in _months(ingest["history"]["start"], pd.Timestamp(ingest["history"]["end"])):
-        rows += _soql(ingest, "calls", {"$select": "community_board,complaint_type,date_trunc_ymd(created_date) as day,count(*) as n",
-                                        "$where": f"created_date >= '{a:%Y-%m-%d}' and created_date < '{b:%Y-%m-%d}' and complaint_type in{_trash_types(metrics)}",
-                                        "$group": "community_board,complaint_type,day", "$limit": 50000})
-    return pd.DataFrame(rows)
-
-
 def pull_permits(data_window, ingest):
     end = pd.Timestamp(data_window["end"]) + pd.Timedelta(days=1)
-    return _paged(ingest, "permits", {"$select": "job_filing_number,work_type,filing_reason,issued_date,latitude,longitude,community_board",
+    return _paged(ingest, "permits", {"$select": "job_filing_number,work_type,filing_reason,issued_date,latitude,longitude,community_board,bbl",
                                       "$where": f"issued_date >= '{data_window['start']}' and issued_date < '{end:%Y-%m-%d}'"})
 
 
@@ -89,11 +78,12 @@ def pull_weather(data_window, ingest):
 
 
 def pull_pluto(ingest):
-    return _paged(ingest, "pluto", {"$select": "bbl,cd,unitsres,landuse,latitude,longitude"})
+    return _paged(ingest, "pluto", {"$select": "bbl,cd,address,landuse,bldgclass,unitsres,unitstotal,numfloors,numbldgs,lotarea,bldgarea,comarea,resarea,"
+                                              "retailarea,officearea,yearbuilt,lottype,latitude,longitude"})
 
 
 def pull_restaurants(ingest):
-    return _paged(ingest, "restaurants", {"$select": "camis,latitude,longitude,community_board", "$group": "camis,latitude,longitude,community_board", "$order": "camis"})
+    return _paged(ingest, "restaurants", {"$select": "camis,latitude,longitude,community_board,bbl", "$group": "camis,latitude,longitude,community_board,bbl", "$order": "camis"})
 
 
 def pull_baskets(ingest):

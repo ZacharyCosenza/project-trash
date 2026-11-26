@@ -1,23 +1,28 @@
-"""Metric values for any place, site and window of days.
+"""Metric values for any place, block, site and window of days.
 
 Observations are wide frames (days or months x districts, or the city). A borough or the city sums (or averages) its districts;
-a district inherits city values (weather, calendar), and the result says so. A site's KPI counts come from its request-level
-calls, which cover the recent window only (SITE_START to SITE_END); its other values are its district's. Values never split down.
+a district inherits city values (weather, calendar), and the result says so. Components (residential units, lots, restaurants,
+baskets, lot area) are measured on blocks and summed up to districts, boroughs and the city. A block's KPI counts come from the
+block-day table (BLOCK_START to BLOCK_END); a site's from its request-level calls (SITE_START to SITE_END). Values never split down.
 """
 from functools import lru_cache
 
 import numpy as np
 import pandas as pd
 
-from .graph import CATALOG, DAYS, KPIS, LEVELS, METRIC, NAME_OF, SITE_END, SITE_START, SITES, TYPE_OF, ancestor, is_site, nodes_of, under
+from .graph import (BLOCK_END, BLOCK_OF_IDX, BLOCK_START, BLOCKS, CATALOG, DAYS, KPIS, LEVELS, METRIC, NAME_OF, SETTINGS, SITE_END, SITE_START, SITES, TYPE_OF,
+                    ancestor, is_block, is_site, nodes_of, under)
 
 daily_long = CATALOG.load("final_observations_daily")
 monthly_long = CATALOG.load("final_observations_monthly")
-places = CATALOG.load("final_places")
 calls = CATALOG.load("final_calls_recent")
 calls["day"] = pd.to_datetime(calls.day)
 descriptors = CATALOG.load("final_descriptors_daily")
 descriptors["day"] = pd.to_datetime(descriptors.day)
+block_days = CATALOG.load("final_block_calls_daily")
+block_days["day"] = pd.to_datetime(block_days.day)
+block_days["block_id"] = BLOCK_OF_IDX.reindex(block_days.block_idx).values
+BLOCK_RATE_MIN_UNITS = SETTINGS["tools"]["block_rate_min_units"]
 
 DISTRICTS = nodes_of("District")
 DAILY, MONTHLY, STATIC = {}, {}, {}
@@ -32,10 +37,9 @@ for k in KPIS:
         DAILY.setdefault(m, pd.DataFrame(0.0, index=DAYS, columns=DISTRICTS))
 for m, g in monthly_long.groupby("metric_id"):
     MONTHLY[m] = g.pivot(index="period", columns="place_id", values="value").reindex(columns=DISTRICTS).fillna(0.0)
-district_rows = places[places.type == "District"].set_index("place_id")
 for m, spec in METRIC.items():
     if spec["kind"] == "component":
-        STATIC[m] = district_rows[m].reindex(DISTRICTS).fillna(0.0)
+        STATIC[m] = BLOCKS[m].astype(float).fillna(0.0)
 
 
 class NotReportable(ValueError):
@@ -45,17 +49,24 @@ class NotReportable(ValueError):
 def _site_window(start, end):
     if pd.Timestamp(start) < SITE_START:
         raise NotReportable(f"request-level calls cover {SITE_START.date()} to {SITE_END.date()} only; "
-                            f"for an earlier window use the district, or get_metric_series with by_descriptor for district descriptors")
+                            f"for an earlier window use the block or district, or get_metric_series with by_descriptor for district descriptors")
+
+
+def _block_window(start, end):
+    if pd.Timestamp(start) < BLOCK_START:
+        raise NotReportable(f"block counts cover {BLOCK_START.date()} to {BLOCK_END.date()} only; for an earlier window use the district")
 
 
 @lru_cache(maxsize=None)
 def members(entity_id, level):
-    """The places at level whose values make up entity_id, and the place they belong to (entity_id itself, or the place it inherits from)."""
+    """The places, blocks or sites at level whose values make up entity_id, and the one they belong to (entity_id itself, or what it inherits from)."""
     if LEVELS.index(TYPE_OF[entity_id]) > LEVELS.index(level):
         return tuple(under(entity_id, level)), entity_id
     if TYPE_OF[entity_id] == level:
         return (entity_id,), entity_id
     above = ancestor(entity_id, level)
+    if above is None:
+        raise NotReportable(f"{NAME_OF[entity_id]} has no {level.lower()}: its requests had no tax lot")
     return (above,), above
 
 
@@ -68,13 +79,25 @@ def site_calls(site_id, kpi=None, start=None, end=None):
     return c
 
 
+def block_counts(kpi, block_ids, start, end, field="n"):
+    """Calls (or repeats) per block in [start, end] for one KPI or all six (kpi None), as a Series over block_ids."""
+    _block_window(start, end)
+    d = block_days[(block_days.day >= pd.Timestamp(start)) & (block_days.day <= pd.Timestamp(end))]
+    if kpi:
+        d = d[d.kpi == kpi]
+    return d.groupby("block_id")[field].sum().reindex(list(block_ids)).fillna(0).astype(float)
+
+
 def raw_value(metric, entity_id, start, end):
-    """A metric's value for a place or site over [start, end]: summed or averaged as the metric's roll-up says."""
-    if is_site(entity_id) and (metric in KPIS or metric.startswith("repeat_calls_")):
-        _site_window(start, end)
+    """A metric's value for a place, block or site over [start, end]: summed or averaged as the metric's roll-up says."""
+    if (is_site(entity_id) or is_block(entity_id)) and (metric in KPIS or metric.startswith("repeat_calls_")):
         kpi = metric.removeprefix("repeat_calls_")
-        c = site_calls(entity_id, kpi, start, end)
-        return float(c.repeat.sum() if metric.startswith("repeat_calls_") else len(c)), entity_id
+        if is_site(entity_id):
+            _site_window(start, end)
+            c = site_calls(entity_id, kpi, start, end)
+            return float(c.repeat.sum() if metric.startswith("repeat_calls_") else len(c)), entity_id
+        field = "repeat" if metric.startswith("repeat_calls_") else "n"
+        return float(block_counts(kpi, [entity_id], start, end, field).iloc[0]), entity_id
     spec = METRIC.get(metric, {"measured_on": "District", "time_grain": "day", "rollup": "sum", "time_rollup": "sum"})
     cols, owner = members(entity_id, spec["measured_on"])
     rollup = spec.get("rollup", "sum")
@@ -87,7 +110,7 @@ def raw_value(metric, entity_id, start, end):
         return (num / den * spec.get("scale", 1) if den else np.nan), owner
     grain = spec["time_grain"]
     if grain == "static":
-        return float(STATIC[metric][list(cols)].sum()), owner
+        return float(STATIC[metric].reindex(list(cols)).sum()), owner
     s, e = pd.Timestamp(start), pd.Timestamp(end)
     if grain == "month":
         total = 0.0
@@ -123,12 +146,13 @@ def per_day(metric, entity_id, start, end):
 
 
 def kpi_rate_per_1k(kpi, entity_id, start, end):
-    """Calls in the window per 1,000 residential units (districts and above; a site has no housing count)."""
+    """Calls in the window per 1,000 residential units: districts and above, and blocks with at least block_rate_min_units units (a site has no housing count)."""
     if is_site(entity_id):
         return np.nan
-    n = value(kpi, entity_id, start, end)[0]
     units = value("residential_units", entity_id, start, end)[0]
-    return n / units * 1000 if units else np.nan
+    if not units or (is_block(entity_id) and units < BLOCK_RATE_MIN_UNITS):
+        return np.nan
+    return value(kpi, entity_id, start, end)[0] / units * 1000
 
 
 def repeat_share(kpi, entity_id, start, end):
@@ -138,16 +162,19 @@ def repeat_share(kpi, entity_id, start, end):
 
 
 def kpi_daily(kpi, entity_id):
-    """A KPI's daily counts: summed over districts, or a site's own counts over the recent window."""
+    """A KPI's daily counts: summed over districts, or a block's (block window) or site's (recent window) own counts."""
     if is_site(entity_id):
         c = site_calls(entity_id, kpi)
         return c.groupby("day").size().reindex(pd.date_range(SITE_START, SITE_END), fill_value=0).astype(float)
+    if is_block(entity_id):
+        d = block_days[(block_days.block_id == entity_id) & (block_days.kpi == kpi)]
+        return d.groupby("day").n.sum().reindex(pd.date_range(BLOCK_START, BLOCK_END), fill_value=0).astype(float)
     cols, _ = members(entity_id, "District")
     return DAILY[kpi][list(cols)].sum(axis=1)
 
 
 def driver_daily(metric, entity_id):
-    """A day-grain driver's daily series for a place (rolled up, or inherited: a site uses its district's)."""
+    """A day-grain driver's daily series for a place (rolled up, or inherited: a block or site uses its district's or the city's)."""
     spec = METRIC[metric]
     cols, _ = members(entity_id, spec["measured_on"])
     frame = DAILY[metric][list(cols)]
@@ -155,12 +182,15 @@ def driver_daily(metric, entity_id):
 
 
 def place_calls(entity_id, kpi=None, start=None, end=None):
-    """Request-level calls for a place or site; the recent window only."""
+    """Request-level calls for a place, block or site; the recent window only."""
     if start is not None:
         _site_window(start, end)
     if is_site(entity_id):
         return site_calls(entity_id, kpi, start, end)
-    c = calls if TYPE_OF[entity_id] == "City" else calls[calls.district.isin(set(members(entity_id, "District")[0]))]
+    if is_block(entity_id):
+        c = calls[calls.block_id == entity_id]
+    else:
+        c = calls if TYPE_OF[entity_id] == "City" else calls[calls.district.isin(set(members(entity_id, "District")[0]))]
     if kpi:
         c = c[c.kpi == kpi]
     if start is not None:
@@ -169,8 +199,8 @@ def place_calls(entity_id, kpi=None, start=None, end=None):
 
 
 def descriptor_counts(kpi, entity_id, start, end):
-    """Requests by 311 descriptor: from the daily district table for places (any window), from request-level calls for a site."""
-    if is_site(entity_id):
+    """Requests by 311 descriptor: from the daily district table for places (any window), from request-level calls for a block or site."""
+    if is_site(entity_id) or is_block(entity_id):
         return place_calls(entity_id, kpi, start, end).descriptor.fillna("").value_counts()
     d = descriptors[(descriptors.day >= pd.Timestamp(start)) & (descriptors.day <= pd.Timestamp(end))]
     if TYPE_OF[entity_id] != "City":
@@ -180,7 +210,22 @@ def descriptor_counts(kpi, entity_id, start, end):
     return d.groupby("descriptor").n.sum().sort_values(ascending=False)
 
 
+def block_label(block_id):
+    b = BLOCKS.loc[block_id]
+    return {"id": block_id, "name": NAME_OF[block_id], "type": "Block", "district": NAME_OF[b.district], "residential_units": int(b.residential_units),
+            "lat": None if pd.isna(b.lat) else round(float(b.lat), 5), "lon": None if pd.isna(b.lon) else round(float(b.lon), 5)}
+
+
 def site_label(site_id):
     s = SITES.loc[site_id]
-    return {"id": site_id, "name": s.address or site_id, "type": "Site", "district": NAME_OF[s.district],
+    block = s.block_id if isinstance(s.block_id, str) else None
+    return {"id": site_id, "name": s.address or site_id, "type": "Site", **({"block": NAME_OF[block], "block_id": block} if block else {}), "district": NAME_OF[s.district],
             "lat": None if pd.isna(s.lat) else round(float(s.lat), 5), "lon": None if pd.isna(s.lon) else round(float(s.lon), 5)}
+
+
+def label(entity_id):
+    if is_site(entity_id):
+        return site_label(entity_id)
+    if is_block(entity_id):
+        return block_label(entity_id)
+    return {"id": entity_id, "name": NAME_OF[entity_id], "type": TYPE_OF[entity_id]}

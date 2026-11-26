@@ -15,6 +15,7 @@ dependencies = [
     "networkx",
     "xgboost",
     "scikit-learn",
+    "scipy",
     "shap",
     "matplotlib",
     "python-dateutil",

@@ -19,7 +19,7 @@ NAME = {m: _plain(spec["name"]) for m, spec in METRIC.items()}
 NAME.update({g: _plain(spec["name"]) for g, spec in GROUPS_CONFIG.items()})
 NAME.update({f"repeat_calls_{k}": f"Repeat calls ({NAME[k]})" for k in KPIS})
 NAME.update({f: f.removeprefix("ft_").replace("_", " ") for f in FEATURE_MAP.feature if f.removeprefix("ft_") not in METRIC})
-ROLE_NAME = {"driver": "driver", "baseline": "typical condition of the district", "prior_trend": "typical volume", "season": "time of year"}
+ROLE_NAME = {"driver": "driver", "baseline": "typical condition of the block", "prior_trend": "typical volume", "season": "time of year", "call_type": "call type"}
 shown = [n for i, n in NAME.items() if i in METRIC or i in GROUPS_CONFIG]
 assert len(set(shown)) == len(shown), "two KPIs, drivers, components or groups share a name in parameters_insights.yml"
 

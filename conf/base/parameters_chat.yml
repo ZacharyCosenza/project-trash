@@ -27,8 +27,12 @@ chat:
     rank_limit: 10
     find_limit: 15
     sample_requests: 8
+    block_rate_min_units: 20  # a block's calls per 1,000 units only with at least this many units
+    min_expected_blocks: 0.5  # a place's factor is named only if it adds or removes at least this many expected blocks
+    top_blocks: 5
   analysis:
     peer_level_parent:
+      Block: District
       District: Borough
       Borough: City
   web:

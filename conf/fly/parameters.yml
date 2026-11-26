@@ -1,3 +1,3 @@
 # Fly.io overrides, merged into conf/base: the refresh machine (performance-2x) has 2 CPUs.
 xgb:
-  n_jobs: 2
+  nthread: 2

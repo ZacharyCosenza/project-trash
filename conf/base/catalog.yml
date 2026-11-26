@@ -6,10 +6,6 @@ raw_311_calls:
   type: pandas.ParquetDataset
   filepath: ${globals:paths.raw}/raw_311_calls.parquet
 
-raw_311_history:
-  type: pandas.ParquetDataset
-  filepath: ${globals:paths.raw}/raw_311_history.parquet
-
 raw_permits:
   type: pandas.ParquetDataset
   filepath: ${globals:paths.raw}/raw_permits.parquet
@@ -85,31 +81,50 @@ int_context_events:
   filepath: ${globals:paths.intermediate}/context_events.csv
   load_args: {keep_default_na: false}
 
+int_blocks:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/blocks.parquet
+  save_args: {index: false}
+
+int_addresses:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/addresses.parquet
+  save_args: {index: false}
+
+int_block_calls_daily:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.intermediate}/block_calls_daily.parquet
+  save_args: {index: false}
+
 int_feature_map:
   type: pandas.CSVDataset
   filepath: ${globals:paths.intermediate}/features/feature_map.csv
   load_args: {keep_default_na: false}
 
-int_spine:
-  type: pandas.ParquetDataset
-  filepath: ${globals:paths.intermediate}/features/spine.parquet
-  save_args: {index: false}
-
-"int_ft_{factor}":
-  type: pandas.ParquetDataset
-  filepath: ${globals:paths.intermediate}/features/ft_{factor}.parquet
-  save_args: {index: false}
-
-int_features:
-  type: pandas.ParquetDataset
-  filepath: ${globals:paths.intermediate}/features/features.parquet
-  save_args: {index: false}
+int_block_inputs:
+  type: pickle.PickleDataset
+  filepath: ${globals:paths.intermediate}/features/block_inputs.pkl
 
 
-# ---------- 3. model: the fitted model, validation, SHAP plots and scores (model pipeline) ----------
+# ---------- 3. model: the block model, its SHAP sample, plots and scores (train and score pipelines), validation (validate pipeline) ----------
 model:
   type: pickle.PickleDataset
   filepath: ${globals:paths.model}/model.pkl
+
+model_shap_sample:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.model}/shap_sample.parquet
+  save_args: {index: false}
+
+model_shap_plots:
+  type: matplotlib.MatplotlibDataset
+  filepath: ${globals:paths.model}/shap
+  save_args: {format: png, dpi: 120, bbox_inches: tight}
+
+model_block_scores:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.model}/block_scores.parquet
+  save_args: {index: false}
 
 model_validation_scores:
   type: pandas.CSVDataset
@@ -125,21 +140,21 @@ model_plot_validation:
   filepath: ${globals:paths.model}/plot_validation.png
   save_args: {format: png, dpi: 120, bbox_inches: tight}
 
-model_shap_plots:
-  type: matplotlib.MatplotlibDataset
-  filepath: ${globals:paths.model}/shap
-  save_args: {format: png, dpi: 120, bbox_inches: tight}
-
-model_scores:
-  type: pandas.ParquetDataset
-  filepath: ${globals:paths.model}/scores.parquet
-  save_args: {index: false}
-
 
 # ---------- 4. final: what the chat service reads (final pipeline) ----------
-final_insights:
+final_block_scores:
   type: pandas.ParquetDataset
-  filepath: ${globals:paths.final}/insights.parquet
+  filepath: ${globals:paths.final}/block_scores.parquet
+  save_args: {index: false}
+
+final_place_scores:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/place_scores.parquet
+  save_args: {index: false}
+
+final_place_explain:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/place_explain.parquet
   save_args: {index: false}
 
 final_driver_links:
@@ -161,6 +176,16 @@ final_places:
   filepath: ${globals:paths.final}/places.parquet
   save_args: {index: false}
 
+final_blocks:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/blocks.parquet
+  save_args: {index: false}
+
+final_addresses:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/addresses.parquet
+  save_args: {index: false}
+
 final_sites:
   type: pandas.ParquetDataset
   filepath: ${globals:paths.final}/sites.parquet
@@ -169,6 +194,11 @@ final_sites:
 final_calls_recent:
   type: pandas.ParquetDataset
   filepath: ${globals:paths.final}/calls_recent.parquet
+  save_args: {index: false}
+
+final_block_calls_daily:
+  type: pandas.ParquetDataset
+  filepath: ${globals:paths.final}/block_calls_daily.parquet
   save_args: {index: false}
 
 final_observations_daily:

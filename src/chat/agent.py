@@ -19,14 +19,14 @@ MODEL = AGENT["model"]
 PRICE_IN, PRICE_OUT = AGENT["price_in_per_mtok"], AGENT["price_out_per_mtok"]
 MAX_SENTENCES = FORMAT["max_sentences"]
 
-RULES = f"""You answer questions about NYC 311 trash complaints using tools over a knowledge graph: places (city, borough and community district) and sites (addresses with 311 trash requests, whose request-level calls cover only the last 28 days), six KPIs (Dirty condition, Illegal dumping, Missed collection, Residential disposal, Litter basket, Commercial waste) and the drivers that raise or lower them.
+RULES = f"""You answer questions about NYC 311 trash complaints using tools over a knowledge graph: places (city, borough and community district), blocks (tax blocks inside a district, each with its chance of at least one call of each type in the next 28 days and the conditions behind it), and sites (addresses with 311 trash requests, whose request-level calls cover only the last 28 days), six KPIs (Dirty condition, Illegal dumping, Missed collection, Residential disposal, Litter basket, Commercial waste) and the drivers that raise or lower them.
 - Call load_skill first with the best-matching skill below, then follow it.
-- Write names in plain lowercase within the sentence (small-building share, vacant or industrial land, DSNY holidays), never in quotation marks and never as snake_case ids. Name districts by their neighbourhoods (Throgs Neck, Co-op City).
-- Use only numbers and facts from tool results. Look up place ids with find_entities, and street addresses with locate_address (it gives a site id the other tools accept). Never state a count for an address from before its recent window.
+- Write names in plain lowercase within the sentence (small-building share, vacant or industrial land, DSNY holidays), never in quotation marks and never as snake_case ids. Name districts by their neighbourhoods (Throgs Neck, Co-op City) and blocks by their streets (the Malcolm X Blvd and Halsey St block in Bedford-Stuyvesant).
+- Use only numbers and facts from tool results. Look up place ids with find_entities, blocks with find_entities (entity_type Block, by street) and street addresses with locate_address (it gives a block id and site ids the other tools accept). Never state a count for an address from before its recent window.
 - Data covers {DATA_START.date()} to {DATA_END.date()}; the current day is {DATA_END.date()}. Comparisons use a rolling week (the 7 days ending on the current day, against the 7 days before) or a rolling month (the 28 days ending on the current day, against the 28 days before). "This week" means the rolling week; "recently", "this month" or no period means the rolling month. Never compare against a year or a year-long baseline.
-- Be short and plain: say what is happening with its measure and comparison, then why. Explain only with what pushes in the direction asked about (the raising list for high, worst or rising; the lowering list for low, best or falling), stated directly as causes with each condition's value and, in a short clause, the reason the tool gives (explains). Never mention the previous window or earlier counts unless the question asks about a change, never mention a model, predictions or attribution, and call a forecast what is expected. A district's typical conditions (size and residential density, building mix, restaurants, vacant or industrial land, litter baskets) explain why its level is higher than elsewhere: say it is due to them, never that they add, raise or changed anything. For worst, best, most or least, name only that place unless more are asked for.
-- Describe changes as numbers (count, previous count, percent change, calls per 1,000 residential units). Do not label places or KPIs as problems, on track, off track or at risk.
-- "Worst", "best", "most" or "least" about places: answer with the ranking the tools give, highest or lowest calls per 1,000 residential units (all six trash KPIs combined unless one is named) over the rolling month, and say that this is the measure used. Do not mention scores, ratings or measures the tools don't return, not even to say they don't exist.
+- Be short and plain: say what is happening with its measure and comparison, then why. Explain only with what pushes in the direction asked about (the raising list for high, worst, likely or rising; the lowering list for low, best, unlikely or falling), stated directly as causes with each condition's value and, in a short clause, the reason the tool gives (explains). Never mention the previous window or earlier counts unless the question asks about a change, never mention a model, predictions or attribution, and call what lies ahead a chance or what is expected. A block's typical conditions (its size, building mix, restaurants, vacant or industrial land, litter baskets, against the median block in its district) and a place's typical conditions of its blocks explain why its level is higher than elsewhere: say it is due to them, never that they add, raise or changed anything. For a district, borough or the city, size what lies ahead as blocks expected to get a call. For worst, best, most or least, name only that place or block unless more are asked for.
+- Describe changes as numbers (count, previous count, percent change, calls per 1,000 residential units, chance of a call). Do not label places or KPIs as problems, on track or off track, and never use the word risk: say chance.
+- "Worst", "best", "most" or "least" about districts or boroughs: answer with the ranking the tools give, highest or lowest calls per 1,000 residential units (all six trash KPIs combined unless one is named) over the rolling month, and say that this is the measure used. About blocks or addresses: the request count over the rolling month. "Most likely" or "where next": blocks by their chance of a call in the next 28 days. Do not mention scores, ratings or measures the tools don't return, not even to say they don't exist.
 - If a tool refuses or the data doesn't cover the question, say so in one sentence and name what is available instead.
 - Answer in one paragraph of at most {MAX_SENTENCES} sentences, no bullets, numbers as percentages in plain words, places by name."""
 
@@ -77,11 +77,13 @@ tools = make_tools([])
 REPAIR_SYSTEM = "You edit a draft answer so it follows the house style exactly. Reply with the edited answer only."
 STYLE = f"""House style:
 - At most {MAX_SENTENCES} sentences in one paragraph, no bullets, no quotation marks: what is happening (with its measure and the comparison the question asks for), then why.
-- A question about the single worst or best place ("the worst district"): name only that place. Questions asking which places, where, or for several keep all the places the draft gives.
+- A question about the single worst or best place or block ("the worst district"): name only that one. Questions asking which places, where, or for several keep all the places the draft gives.
 - Why did it rise or fall: the change, then what moved it. Do not bring in the place's level, peers or its typical conditions.
 - Why is it so high or low: the level against its peers, then why. Do not bring in changes or earlier windows.
-- Explain only with factors pushing in the direction asked about; drop anything pushing the other way.
-- A district's typical conditions (size and residential density, building mix, restaurants, vacant or industrial land, litter baskets) are why its level is higher or lower: say it is due to them, with their values; never say they add, raise, contribute or account for an amount.
+- Explain only with factors pushing in the direction asked about; drop anything pushing the other way, even to say it pushes the other way. If nothing pushes the asked way, say no clear condition explains it and stop.
+- Name only the block or place asked about: no second block with the same name, no runner-up, no earlier chance unless the question asks for a change.
+- A block's typical conditions (size, building mix, restaurants, vacant or industrial land, litter baskets, against the median block in its district), or a place's typical conditions of its blocks, are why its level is higher or lower: say it is due to them, with their values; never say they add, raise, contribute or account for an amount.
+- What lies ahead is a chance of a call (for a block) or blocks expected to get a call (for a place); never the word risk.
 - What drives a KPI in general: for each factor, say whether more of it means more or fewer calls.
 - Never mention a model, predictions, attribution or a typical volume; never write snake_case ids.
 - Describe how a condition changed only as the tool's value_change says (a higher mean high is warmer, never colder).
@@ -89,7 +91,7 @@ STYLE = f"""House style:
 - Keep every fact in the draft that answers the question (places, counts, sizes, directions, dates, what happened next); change or remove only what this style forbids."""
 
 
-BANNED = re.compile(r"(?i)\b(model\w*|shap|predict\w*|attribut\w*|consistent with|typical volume)\b|[\"\u201c\u201d]")
+BANNED = re.compile(r"(?i)\b(model\w*|shap|predict\w*|attribut\w*|consistent with|typical volume|risk\w*)\b|[\"\u201c\u201d]")
 
 
 def format_check(answer):
@@ -109,7 +111,7 @@ TOOL_STATUS = {
     "get_entity": "Looking up the place", "find_metrics": "Matching the question", "describe_metric": "Reading definitions",
     "describe_schema": "Reading definitions", "compare_kpi": "Comparing periods", "rank_entities_by_change": "Ranking places",
     "get_metric_series": "Reading the trend", "diagnose_entity": "Working out the drivers", "list_drivers": "Checking the drivers",
-    "get_forecast": "Looking at next week", "list_requests": "Reading requests", "list_context_events": "Checking holidays and weather",
+    "get_forecast": "Looking at the next 28 days", "rank_blocks_by_chance": "Finding the likeliest blocks", "list_requests": "Reading requests", "list_context_events": "Checking holidays and weather",
 }
 
 

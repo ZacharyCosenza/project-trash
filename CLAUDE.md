@@ -9,18 +9,19 @@ NYC 311 trash knowledge graph with two services sharing one `conf/`: a nightly k
 Use the project venv: `.venv/bin/python`, `.venv/bin/kedro`.
 
 ```bash
-.venv/bin/kedro run # full refresh: raw → intermediate → model → final (pulls every source)
-.venv/bin/kedro run --pipelines intermediate,model,final # rebuild without pulling (~70 s; retrains the model)
+.venv/bin/kedro run # default: raw → intermediate → score → final (pulls every source; needs a trained model)
+.venv/bin/kedro run --pipelines train # refit the block model (~8 min, 2.4 GB at 2 threads)
+.venv/bin/kedro run --pipelines validate # held-out-block validation (~10 min); rerun after any model or feature change
+.venv/bin/kedro run --pipelines intermediate,score,final # rebuild without pulling
 .venv/bin/kedro run --pipelines final # republish final tables and business rules only
-.venv/bin/kedro run --nodes ft_snowfall_cm # one feature block
-.venv/bin/python -m chat.run --ask "Why is dumping high in BK 5?" --trace # one ungraded question, with tool calls
+.venv/bin/python -m chat.run --ask "Which blocks in Bushwick are most likely to get dumping calls?" --trace # one ungraded question, with tool calls
 .venv/bin/python -m chat.run --only 3 12 13 # selected eval questions (1-based)
-.venv/bin/python -m chat.run # full eval, 18 questions, ~$1.30
+.venv/bin/python -m chat.run # full eval, 21 questions, ~$1.65
 PORT=8091 .venv/bin/python -m chat.web # web page locally (8080 is taken by a local Airflow)
 docker build -t trash-chat:test . # image check before a deploy
 ```
 
-There are no unit tests or linter. The eval in `eval/experiments.yaml` is the test suite: each question has an expected behaviour, and `claude-opus-5-5` grades the answer. To test a tool without API cost, import it and call it: `from chat.tools import tool_rank_entities_by_change`.
+There are no unit tests or linter. The eval in `eval/experiments.yaml` is the test suite: each question has an expected behaviour, and `claude-opus-5-5` grades the answer. To test a tool without API cost, import it from `src/` and call it: `from chat.tools import tool_rank_blocks_by_chance`. Do this at block, district, borough and city level after any change to the chat.
 
 Model training, `chat.run` and anything else that calls the Anthropic API cost money or take time. Run them only when asked, or to verify a change the user asked for, and say what a run costs before starting it.
 
@@ -34,12 +35,13 @@ Model training, `chat.run` and anything else that calls the Anthropic API cost m
   - Each refresh overwrites every layer in place, with no run folders.
   - On Fly the nightly job then calls `/api/admin/reload`, and the chat restarts on the new data.
 - **Pipelines:** kedro 1.8 loads pipelines lazily, so `pipeline_registry.py` registers them explicitly instead of using `find_pipelines`.
-- **Features:** one block node per factor (`FEATURE_BLOCKS` in `pipelines/intermediate/features.py`) adds `ft_` columns to a district × week spine. `assemble_features` refuses any mismatch with the feature map in `parameters_insights.yml` (model_features).
-- **Explanations come from SHAP, filtered by business rules.**
-  - `final_insights` holds one row per district, grain, period, KPI and feature, with `shap`, `surfaced` and `surface_reason`.
-  - `apply_driver_rules` (`pipelines/final/nodes.py`) applies `driver_rules` from conf: minimum push, events present and pushing their logical direction, weather and permits unusual (p20–p80), baselines matching the district's level.
+- **Places:** City → Borough → District are networkx nodes; tax blocks (28,737, `bbl // 10000`, ids like `BK-03212`) and sites (addresses with requests in the last 28 days) are tables below them, looked up with precomputed child maps in `src/chat/graph.py`. A call's block comes from its `bbl`, or the nearest lot within 60 m for counts only; the model learns from `bbl`-placed calls.
+- **Block model:** one pooled XGBoost binary classifier; rows are (block, week *t*, call type), the label is at least one call in the 28 days from *t*. `pipelines/intermediate/features.py` keeps calls and permits as sorted `entity × W + week` keys, and `materialize` builds features for any rows on demand (one function per factor in `FEATURE_BLOCKS`, checked against the feature map). Training streams a uniform 10% sample through `xgb.DataIter` into a `QuantileDMatrix` to stay within 4 GB. `train` runs on Mondays (or when no model exists), `score` nightly, `validate` by hand or when no summary exists (`scripts/nightly.sh`).
+- **Explanations come from SHAP, in chance terms, filtered by business rules.**
+  - `score` sums SHAP by factor for every block, type and period (previous month, month, next 28 days); `apply_driver_rules` (`pipelines/final/nodes.py`) turns each into chance points `c = σ(m) − σ(m − φ)` and marks it surfaced per `driver_rules`: minimum relative push, events present and pushing their logical direction, weather unusual, baselines matching the block's level against the median block in its district.
+  - `place_aggregates` adds surfaced contributions over a place's blocks as expected blocks (`final_place_explain`); the sum of chances is the place's blocks expected to get a call.
   - `src/chat/model_view.py` reads only surfaced contributions, split into `raising` and `lowering`.
-- **Factor roles drive wording.** Every factor has a role in conf (`driver`, `baseline`, `prior_trend`, `season`) and a readable `name` and `explains`. Prior trends are never shown to the agent.
+- **Factor roles drive wording.** Every factor has a role in conf (`driver`, `baseline`, `prior_trend`, `call_type`, `season`) and a readable `name` and `explains`. Prior trends and the call type are never shown to the agent.
 - **Names.** Internally, KPIs are `tgt_` and features are `ft_`. `src/chat/names.py` maps them to readable names at the tool boundary, so tools return and accept names only.
 - **Agent flow** (`src/chat/agent.py`):
   1. `ask_stream` runs `client.beta.messages.tool_runner` (`claude-sonnet-5-5`). The agent loads a skill first (`src/chat/skills/*.md`, injected via `load_skill`), then calls tools.
@@ -63,20 +65,21 @@ Model training, `chat.run` and anything else that calls the Anthropic API cost m
 **How the chat answers.** These rules are enforced in `STYLE`/`BANNED` in `agent.py`, the skills and the eval expectations; keep all three in step.
 - At most 3 sentences: what is happening (measure and peer median), then why.
 - Explain only with factors pushing in the direction asked about.
-- Districts are named by neighbourhood.
+- Districts are named by neighbourhood, blocks by their streets.
 - State drivers as causes. Never mention a model, SHAP, predictions, attribution or a "typical volume", and use no quotation marks.
-- A district's typical conditions are worded "due to", never "adds".
+- A block's typical conditions (and a place's typical conditions of its blocks) are worded "due to", never "adds".
+- What lies ahead is a block's "chance" of a call, or a place's blocks expected to get a call. Never "risk" (it is in `BANNED`).
 
 **Scope.**
-- Queries are at district level, plus sites (addresses) with request-level calls for the last 28 days only.
+- Queries go from the city down to blocks (counts for the last 13 weeks, chances for the next 28 days), plus sites (addresses) with request-level calls for the last 28 days only. "Why" is explained per block and rolls up to places as expected blocks.
 - Comparisons are a rolling week or month against the window just before, with no year baselines.
 - No status labels (problem, on or off track), and never invent measures such as a "performance score".
-- "Worst" means calls per 1,000 residential units for places, and request count for addresses.
+- "Worst" means calls per 1,000 residential units for districts and boroughs, and request count for blocks and addresses. "Most likely" means a block's chance in the next 28 days.
 
-**Business rules** live in `conf/base/parameters_insights.yml` (`driver_rules`), never in code. Back a new rule with evidence in `notebooks/driver_rules.ipynb`.
+**Business rules** live in `conf/base/parameters_insights.yml` (`driver_rules`), never in code. Back a new rule with evidence in `notebooks/block_rules.ipynb`.
 
 **Adding a driver:**
-1. Write its block function and add it to `FEATURE_BLOCKS`.
+1. Write its feature function and add it to `FEATURE_BLOCKS`.
 2. Map its features, `name`, role and `explains` in `parameters_insights.yml`.
 3. Add a `driver_rules` entry if it needs one.
 
@@ -85,7 +88,7 @@ Model training, `chat.run` and anything else that calls the Anthropic API cost m
 - `docs/AWS.md`, which is the user's own note.
 - The reference projects in `~/code` (project-kg, project-311, project-weather-dumb, project-recommendation), which are read-only.
 
-**Notebooks:** no code comments, simple matplotlib, no local paths in outputs. Engineering notes (solver, runtime, environment) go in `docs/NOTES.md`, not notebook prose.
+**Notebooks:** no code comments, simple matplotlib, no local paths in outputs (strip kedro's log outputs after `nbconvert --execute`; the kernel is `project-trash`). Engineering notes (memory, runtime, environment) go in `docs/DEPLOY.md`, not notebook prose.
 
 **Secrets:**
 - They live in `conf/local/` (gitignored and Docker-ignored): `parameters_local.yml` (keys file path, PIN), `tigris.env`, `cron.env`.
@@ -108,6 +111,7 @@ After a major change, update both documents in the same task, without waiting to
 |---|---|---|
 | README | `README.md` | The matching section: 1 Data, 2 Knowledge graph, 3 Model/features/rules, 4 Chat (including the Validation tables), 5 Engineering and deployment. Tables over prose |
 | Portfolio | `/home/zaccosenza/code/portfolio/projects/knowledge-graph-agent/index.qmd` | The same facts, in the portfolio's style: first person, narrative, bold lead-ins, `**Figure N.**` captions, an "Assumptions and Limitations" list |
+| Data science reference | `docs/DS.md` | Any change to sources, windows, targets, features or `driver_rules`, with counts and thresholds from the current build |
 | Deploy guide | `docs/DEPLOY.md` | Any change to apps, secrets, machines or commands |
 
 How:
@@ -118,8 +122,8 @@ How:
   - Keep README, portfolio and eval figures identical.
 - **Images.** The README shows only the validation chart, the driver-links heatmap and the six SHAP beeswarms, all in `docs/images/`.
   - SHAP plots: copy from `data/03_model/shap/`.
-  - Validation chart and heatmap: re-execute `notebooks/ml_model.ipynb` into a scratch copy (`jupyter nbconvert --execute`) and extract the PNGs, so the plots match the current model.
+  - Validation chart and heatmap: re-execute `notebooks/block_model.ipynb` (`jupyter nbconvert --execute --inplace`) and extract its first two PNGs, so the plots match the current model.
   - The portfolio uses `validation.png`, `drivers_by_call_type.png` and `shap_missed_collection.png`; copy updated versions into its folder.
 - **Check the portfolio:** `quarto render projects/knowledge-graph-agent/index.qmd` from `/home/zaccosenza/code/portfolio`. Diagrams there use Quarto `{mermaid}` blocks; in the README they use GitHub `mermaid` blocks.
-- **Wording:** describe drivers as causes, as the chat does, and keep the limitations honest: SHAP associations, a small self-written eval, one weather station.
+- **Wording:** describe drivers as causes, as the chat does, and keep the limitations honest: SHAP associations, a small self-written eval, one weather station, history-dominated predictions.
 - **Links:** live site https://trash-chat.fly.dev (PIN required), code https://github.com/ZacharyCosenza/project-trash.

@@ -1,9 +1,9 @@
 """Stage 2a, intermediate aggregates: the KG tables, built from the raw pulls.
 
-Places are City -> Borough -> District. A 311 request belongs to the district of its community board (the same rule the
-model uses for its targets) and to a site: its address, or its rounded location when there is no address. Lots,
-restaurants, baskets and permits are placed in districts by point-in-polygon. Observations are long format
-(metric_id, place_id, period, value) at district or city level.
+Places are City -> Borough -> District -> Block (blocks.py) -> Site. A 311 request belongs to the district of its community board,
+to the block of its lot (bbl; a request without one gets the block of the nearest lot, for display only) and to a site: its
+address, or its rounded location when there is no address. District components are the sums of their blocks. Observations are
+long format (metric_id, place_id, period, value) at district or city level; block counts are a separate block-day table.
 """
 import io
 
@@ -12,8 +12,10 @@ import numpy as np
 import pandas as pd
 from dateutil.easter import easter
 
+from .blocks import nearest_block
+
 WEEKDAYS = {"Mon": 0, "Tue": 1, "Wed": 2, "Thu": 3, "Fri": 4, "Sat": 5, "Sun": 6}
-NYC_BOX = {"lat": (40.4, 41), "lon": (-74.3, -73.6)}
+COMPONENTS = ["residential_units", "small_bldg_units", "lots", "vacant_industrial_lots", "restaurant_count", "litter_basket_count", "area_km2"]
 
 
 def _window(data_window):
@@ -23,17 +25,6 @@ def _window(data_window):
 def _district_id(cd, places):
     num_to_id = {b["number"]: bid for bid, b in places["boroughs"].items()}
     return f"{num_to_id[int(cd) // 100]}{int(cd) % 100:02d}"
-
-
-def _place(df, districts, lat="latitude", lon="longitude"):
-    """Add lat, lon and district: the district each point falls in (NaN outside the 59 districts or without coordinates)."""
-    df = df.copy()
-    df["lat"], df["lon"] = pd.to_numeric(df[lat], errors="coerce"), pd.to_numeric(df[lon], errors="coerce")
-    ok = df.lat.between(*NYC_BOX["lat"]) & df.lon.between(*NYC_BOX["lon"])
-    g = gpd.GeoDataFrame(df[ok], geometry=gpd.points_from_xy(df.lon[ok], df.lat[ok]), crs=4326)
-    g = gpd.sjoin(g, districts[["district_id", "geometry"]], how="left", predicate="within").drop(columns="index_right")
-    df["district"] = g[~g.index.duplicated()].district_id
-    return df
 
 
 # ---------- calendar ----------
@@ -92,8 +83,8 @@ def districts(raw_districts, places):
     return d.sort_values("cd").reset_index(drop=True)
 
 
-def place_table(districts, raw_pluto, raw_restaurants, raw_baskets, places):
-    """City, boroughs and districts with names and aliases; districts also carry the components of the static drivers."""
+def place_table(districts, kg_blocks, places):
+    """City, boroughs and districts with names and aliases; districts also carry the components of the static drivers, summed over their blocks."""
     rows = [{"place_id": "NYC", "type": "City", "name": "New York City", "parent_id": "", "aliases": "nyc|citywide|city"}]
     for b, spec in places["boroughs"].items():
         rows.append({"place_id": b, "type": "Borough", "name": spec["name"], "parent_id": "NYC", "aliases": spec["name"].lower()})
@@ -106,22 +97,15 @@ def place_table(districts, raw_pluto, raw_restaurants, raw_baskets, places):
         rows.append({"place_id": did, "type": "District", "name": f"{boro} {cd % 100} ({hood})", "parent_id": did[:2], "aliases": "|".join(sorted(a for a in aliases if a))})
     out = pd.DataFrame(rows)
 
-    lots = _place(raw_pluto, districts)
-    lots["units"] = pd.to_numeric(lots.unitsres, errors="coerce").fillna(0)
-    lots["lu"] = pd.to_numeric(lots.landuse, errors="coerce")
-    g = lots.dropna(subset=["district"]).groupby("district")
-    c = pd.DataFrame({"residential_units": g.units.sum(), "small_bldg_units": g.units.apply(lambda u: u[u.between(1, 9)].sum()),
-                      "lots": g.size(), "vacant_industrial_lots": g.lu.apply(lambda s: s.isin([6, 11]).sum())})
-    c["restaurant_count"] = _place(raw_restaurants.drop_duplicates("camis"), districts).groupby("district").size()
-    c["litter_basket_count"] = _place(raw_baskets, districts).groupby("district").size()
-    c["area_km2"] = districts.set_index("district_id").area_km2
-    return out.merge(c.fillna(0).rename_axis("place_id").reset_index(), on="place_id", how="left")
+    c = kg_blocks.groupby("district")[COMPONENTS].sum()
+    return out.merge(c.rename_axis("place_id").reset_index(), on="place_id", how="left")
 
 
 # ---------- calls and sites ----------
-def call_table(raw_311_calls, kg_places, metrics, places, data_window):
-    """One row per trash request in the window: its KPI, district (from its community board), site and a repeat flag
-    (another request of the same KPI at the same site in the previous 28 days)."""
+def call_table(raw_311_calls, kg_places, kg_blocks, raw_pluto, metrics, places, data_window, blocks):
+    """One row per trash request in the window: its KPI, district (from its community board), block (from its bbl, or the nearest
+    lot for display only: block_from says which), site and a repeat flag (another request of the same KPI at the same site in the
+    previous 28 days)."""
     start, end = _window(data_window)
     kpi_of = {ct: kpi for kpi, spec in metrics["kpis"].items() for ct in spec["complaint_types"]}
     board_number = {b["board"]: b["number"] for b in places["boroughs"].values()}
@@ -138,6 +122,12 @@ def call_table(raw_311_calls, kg_places, metrics, places, data_window):
     c["district"] = c.community_board.map(board_district)
     c = c[c.district.isin(district_ids)].copy()
     c["lat"], c["lon"] = pd.to_numeric(c.latitude, errors="coerce"), pd.to_numeric(c.longitude, errors="coerce")
+    code = pd.to_numeric(c.bbl, errors="coerce") // 10000
+    c["block_id"] = code.map(kg_blocks.set_index("block_code").block_id).values
+    c["block_from"] = np.where(c.block_id.notna(), "bbl", None)
+    missing = c.block_id.isna().values
+    c.loc[missing, "block_id"] = nearest_block(c.lat.values[missing], c.lon.values[missing], raw_pluto, kg_blocks, blocks["nearest_lot_max_m"])
+    c.loc[missing & c.block_id.notna().values, "block_from"] = "nearest"
     c["address"] = c.incident_address.fillna("").str.upper().str.strip()
     point = c.lat.round(4).astype(str) + "," + c.lon.round(4).astype(str)
     c["site_id"] = np.where(c.address != "", c.address, np.where(c.lat.notna(), point, None))
@@ -145,13 +135,16 @@ def call_table(raw_311_calls, kg_places, metrics, places, data_window):
     c = c.sort_values(["day", "unique_key"])
     c["prev_day"] = c.dropna(subset=["site_id"]).groupby(["kpi", "site_id"]).day.shift(1)
     c["repeat"] = ((c.day - c.prev_day).dt.days <= 28).astype(int)
-    cols = ["unique_key", "day", "kpi", "complaint_type", "descriptor", "district", "site_id", "address", "lat", "lon", "repeat"]
+    cols = ["unique_key", "day", "kpi", "complaint_type", "descriptor", "district", "block_id", "block_from", "site_id", "address", "lat", "lon", "repeat"]
     return c[cols].reset_index(drop=True)
 
 
-def site_table(kg_calls):
-    """Every site with a trash request in the window: its address (or rounded location), district and median coordinates. The chat locates addresses here."""
-    s = kg_calls.dropna(subset=["site_id"]).groupby("site_id").agg(address=("address", "first"), district=("district", "first"), lat=("lat", "median"), lon=("lon", "median"))
+def site_table(kg_calls, data_window, kg_tables):
+    """Every site with a trash request in the last site_calls_days days: its address (or rounded location), district, block and median coordinates."""
+    end = pd.Timestamp(data_window["end"])
+    recent = kg_calls[kg_calls.day > end - pd.Timedelta(days=kg_tables["site_calls_days"])]
+    s = recent.dropna(subset=["site_id"]).groupby("site_id").agg(address=("address", "first"), district=("district", "first"), block_id=("block_id", "first"),
+                                                                     lat=("lat", "median"), lon=("lon", "median"))
     return s.reset_index()
 
 
@@ -162,7 +155,16 @@ def recent_calls(kg_calls, data_window, kg_tables):
 
 
 # ---------- observations ----------
-def daily_observations(kg_calls, raw_permits, raw_weather, kg_calendar_days, districts, data_window):
+def block_calls_daily(kg_calls, kg_blocks, data_window, kg_tables):
+    """Calls by block, day and KPI (and repeats) for the last block_calls_days days: block counts for the chat. Int-coded to stay small."""
+    end = pd.Timestamp(data_window["end"])
+    c = kg_calls[(kg_calls.day > end - pd.Timedelta(days=kg_tables["block_calls_days"])) & kg_calls.block_id.notna()]
+    c = c.assign(block_idx=c.block_id.map(kg_blocks.set_index("block_id").block_idx))
+    out = c.groupby(["block_idx", "day", "kpi"]).agg(n=("unique_key", "size"), repeat=("repeat", "sum")).reset_index()
+    return out.astype({"block_idx": "int32", "n": "int16", "repeat": "int16"})
+
+
+def daily_observations(kg_calls, raw_permits, raw_weather, kg_calendar_days, kg_blocks, data_window):
     """KPI and repeat-call counts by district and day, permits by district and day, and city-day drivers (weather, calendar)."""
     start, end = _window(data_window)
     days = pd.date_range(start, end)
@@ -171,8 +173,8 @@ def daily_observations(kg_calls, raw_permits, raw_weather, kg_calendar_days, dis
     rep["metric_id"] = "repeat_calls_" + rep.kpi
     daily.append(rep.drop(columns="kpi").rename(columns={"district": "place_id"}))
 
-    pm = _place(raw_permits, districts)
-    pm["day"] = pd.to_datetime(pm.issued_date.str[:10])
+    pm = raw_permits.assign(day=pd.to_datetime(raw_permits.issued_date.str[:10], errors="coerce"))
+    pm["district"] = (pd.to_numeric(pm.bbl, errors="coerce") // 10000).map(kg_blocks.set_index("block_code").district)
     pm = pm[(pm.day >= start) & (pm.day <= end)].dropna(subset=["district"])
     p = pm.groupby(["district", "day"]).size().rename("value").reset_index().rename(columns={"district": "place_id"})
     p["metric_id"] = "construction_permits"
