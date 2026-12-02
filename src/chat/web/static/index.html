@@ -5,26 +5,66 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NYC Trash Insights</title>
   <link rel="icon" href="/static/dumpy.png">
+  <link rel="stylesheet" href="/static/vendor/maplibre-gl-4.7.1/maplibre-gl.css">
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
-  <header>
-    <h1>NYC Trash Insights<small>311 sanitation calls by block and district</small></h1>
-    <button class="reset" id="reset" type="button">Reset</button>
-  </header>
-  <main id="messages" aria-live="polite">
-    <div class="empty" id="empty">
-      <img class="hero" src="/static/dumpy.png" alt="Dumpy, a blue and orange NYC litter basket with googly eyes">
-      <div class="msg bot">Hey, I'm <strong>Dumpy</strong>. Ask me about <strong>dirty conditions, illegal dumping, missed collection</strong> and other trash calls, from the whole city down to your block.<br><br>For example: <em>Which blocks in Bushwick are most likely to get illegal dumping calls next month?</em></div>
+<body class="app-page">
+  <header class="topbar">
+    <div class="brand">
+      <h1>NYC Trash Insights<small id="refreshed">Loading data…</small></h1>
     </div>
-  </main>
-  <footer>
-    <form class="ask" id="ask">
-      <textarea id="question" rows="1" placeholder="Ask Dumpy a question" aria-label="Question" maxlength="1000"></textarea>
-      <button type="submit" id="send">Send</button>
-    </form>
-  </footer>
+    <div class="controls">
+      <label class="control">
+        <span>Show</span>
+        <select id="layer" aria-label="What the map shows"></select>
+      </label>
+      <div class="segmented" id="mode" role="group" aria-label="Period">
+        <button type="button" data-mode="recent" aria-pressed="true">Last 4 weeks</button>
+        <button type="button" data-mode="change" aria-pressed="false">4-Week Change</button>
+        <button type="button" data-mode="next" aria-pressed="false">28-Day Risk</button>
+      </div>
+    </div>
+  </header>
+  <div class="workspace">
+    <section class="map-area" aria-label="Block map">
+      <div id="map"></div>
+      <div class="legend" id="legend" aria-live="polite"></div>
+      <aside class="block-card" id="card" hidden aria-live="polite"></aside>
+      <div class="map-message" id="map-message" hidden></div>
+    </section>
+    <aside class="chat-panel" id="chat-panel" aria-label="Ask Dumpy">
+      <div class="chat-head">
+        <img src="/static/dumpy.png" alt="">
+        <h2>Ask Dumpy!</h2>
+        <button class="reset" id="reset" type="button">Reset</button>
+        <button class="chat-close" id="chat-close" type="button" aria-label="Close the chat">×</button>
+      </div>
+      <main id="messages" aria-live="polite">
+        <div class="empty" id="empty">
+          <img class="hero" src="/static/dumpy.png" alt="Dumpy, a blue and orange NYC litter basket with googly eyes">
+          <div class="msg bot">Hey, I'm <strong>Dumpy</strong>. Ask me about <strong>dirty conditions, illegal dumping, missed collection</strong> and other trash calls, from the whole city down to your block.<br><br>For example: <em>Which blocks in Bushwick are most likely to get illegal dumping calls next month?</em></div>
+        </div>
+      </main>
+      <footer>
+        <form class="unlock" id="unlock" hidden>
+          <label for="pin">Dumpy runs on a paid service, so asking him needs a PIN.</label>
+          <div class="unlock-row">
+            <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN">
+            <button type="submit" id="unlock-send">Unlock</button>
+          </div>
+          <div class="unlock-error" id="pin-error" role="alert"></div>
+        </form>
+        <form class="ask" id="ask">
+          <textarea id="question" rows="1" placeholder="Ask Dumpy a question" aria-label="Question" maxlength="1000"></textarea>
+          <button type="submit" id="send">Send</button>
+        </form>
+      </footer>
+    </aside>
+  </div>
+  <button class="chat-open" id="chat-open" type="button"><img src="/static/dumpy.png" alt="">Ask Dumpy!</button>
+  <script src="/static/vendor/maplibre-gl-4.7.1/maplibre-gl.js"></script>
   <script src="/static/visuals.js"></script>
   <script src="/static/chat.js"></script>
+  <script src="/static/map.js"></script>
 </body>
 </html>

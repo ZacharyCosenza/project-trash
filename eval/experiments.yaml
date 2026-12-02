@@ -7,7 +7,7 @@
 n_repeats: 1
 sets:
   skills:
-    description: 25 questions spanning the seven skills, at place, block and address level, including four trends over time.
+    description: 28 questions spanning the seven skills, at place, block and address level, including four trends over time and three driver rankings.
     questions:
     - q: What changed the most this week?
       visual:
@@ -174,3 +174,26 @@ sets:
       - explain-drivers
       - trust-and-lineage
       expect: 'Gives the mean daily high at Central Park by week since early September 2026: about 27 °C in the week of 2026-09-07, falling to about 17 to 20 °C through October and about 12.7 °C in the week of 2026-11-09. Temperature is citywide. Never mentions a chart. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
+    - q: Which Brooklyn district has the most vacant or industrial land?
+      visual:
+      - ranking
+      skills:
+      - locate
+      - entity-lookup
+      expect: 'Ranks Brooklyn''s 18 districts by vacant or industrial land (the share of tax lots that are vacant or industrial) and names Brooklyn 1 (Williamsburg, Greenpoint) first, at about 8.8% of lots; may add Brooklyn 13 (Coney Island) and Brooklyn 6 (Park Slope) at about 6.1%. Gives no reason why, and never mentions a chart. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
+    - q: Which blocks in Bushwick have the highest share of small buildings?
+      visual:
+      - none
+      - ranking
+      skills:
+      - locate
+      - entity-lookup
+      expect: 'Ranks Brooklyn 4 (Bushwick)''s blocks by small-building share (residential units in buildings with 1 to 9 units, for blocks with at least 20 homes) and says that many blocks, 93, are entirely small buildings (100%), so it names a few as examples rather than a single top block. Never mentions a chart. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'
+    - q: Which borough got the most snow last winter?
+      visual:
+      - none
+      skills:
+      - locate
+      - trust-and-lineage
+      - explain-drivers
+      expect: 'Says snowfall is measured once for the whole city (at Central Park), so every borough has the same value and they can''t be ranked; may give the citywide snowfall for the winter from the tools. Does not invent borough figures. Short and plain: no quotation marks, never mentions a model, predictions, risk or a typical volume, and explains only with what pushes in the direction asked about.'

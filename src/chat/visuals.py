@@ -178,6 +178,8 @@ def ranking(kpi="", level="District", scope="NYC", by="rate", order="highest", p
     """Top 5 bars (rate, count, chance, a driver's push) or a dumbbell (change), with the named place or block highlighted."""
     if by == "driver":
         return _driver_ranking(driver, kpi, scope, period, highlight)
+    if kpi in DRIVERS:
+        return _driver_values(kpi, level, scope, by, order, period, end_date, highlight)
     if kpi == "all":
         raise NotShown("all six KPIs combined: no chart")
     if kpi not in KPIS:
@@ -223,6 +225,34 @@ def ranking(kpi="", level="District", scope="NYC", by="rate", order="highest", p
         r["label"] = _fmt(r["value"], 2) if by == "rate" else _fmt(r["value"])
     unit = "calls per 1,000 residential units" if by == "rate" else "calls"
     return {"kind": "bars", "title": f"{_cap(_plain(kpi))} calls, {where}", "subtitle": f"{s.date()} to {e.date()} · {unit}", "rows": top, "source": _source()}
+
+
+def _driver_values(driver, level, scope, by, order, period, end_date, highlight):
+    """Top 5 places or blocks by a driver's own value (block traits, refuse tonnage, permits), the named one highlighted."""
+    if by == "change":
+        raise NotShown("a driver's change is given in the text, not charted")
+    s, e = A.window(end_date or None, period)
+    try:
+        rows, _, extra = A.rank_driver(driver, level, scope, s, e, by, order, TOP)
+    except store.NotReportable as e2:
+        raise NotShown(str(e2))
+    if len(rows) < 3:
+        raise NotShown("fewer than 3 to compare")
+    if extra.get("tied_at_top", 0) >= TOP:
+        raise NotShown(f"{extra['tied_at_top']} share the top value, so a top 5 would be arbitrary")
+
+    def find(h):
+        everything, _, _ = A.rank_driver(driver, level, scope, s, e, by, order, 2000)
+        return next(((i + 1, r) for i, r in enumerate(everything) if r["id"] == h), None)
+
+    top = _highlighted(rows, highlight, find)
+    share = extra["unit"] == "share"
+    for r in top:
+        r["label"] = (f"{r['value'] * 100:.1f}%" if r["value"] < 0.1 else f"{r['value'] * 100:.0f}%") if share else _fmt(r["value"], 2 if abs(r["value"]) < 10 else 0)
+    static = METRIC[driver]["time_grain"] == "static"
+    sub = extra["measured_as"] + ("" if static else f", {s.date()} to {e.date()} · {extra['unit']}")
+    return {"kind": "bars", "title": f"{_cap(_plain(driver))}, {level.lower()}s {_in(scope)}", "subtitle": sub, "rows": top, "note": extra.get("note"),
+            "source": _source()}
 
 
 def _driver_ranking(driver, kpi, scope, period, highlight):

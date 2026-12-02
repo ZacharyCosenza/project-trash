@@ -25,6 +25,7 @@ Every source is pulled in full on each nightly refresh. NYC Open Data sources co
 | DOB NOW approved permits | `rbx6-tga4` | Permits issued from 2022-01-01 to the data end, with `bbl` | Daily | 783,168 |
 | Community districts | `5crt-au7u` | District polygons (GeoJSON) | Rarely | 71 shapes: the 59 districts plus 12 joint-interest areas such as parks, which are dropped |
 | Open-Meteo archive | Central Park (40.7812, −73.9665) | Daily high temperature, rain, snow and maximum wind, in New York time | Daily | One row per day |
+| DOF tax block outlines | `akq4-haa2` | One polygon per tax block part (`boro`, `block`, geometry), for the page's map only | Periodically (Digital Tax Map) | 33,298 parts: 28,736 of our 28,737 blocks have an outline |
 | Calendar rules | `parameters_insights.yml` (calendar) | DSNY holidays, ASP suspension days, moving days | Lunar and religious ASP dates are added by hand each year | |
 
 PLUTO, restaurants and baskets are snapshots: the current state is applied to every week, so block traits don't change over time in the model.
@@ -256,8 +257,9 @@ The chat reads only the final layer. Besides the KG tables copied from `intermed
 | `final_place_scores` | 1,170 | Per district, borough and city, type and period: blocks, blocks expected to get a call (the sum of chances), blocks that got one |
 | `final_place_explain` | 19,500 | Per place, type, view (level or change, this month or next) and factor: expected blocks added or removed, and blocks pushed |
 | `final_driver_links` | 90 | Per factor and type: typical push, direction, rank |
-| `final_meta` | | The run's windows, scored periods, sizes and validation summary |
+| `final_meta` | | The run's refresh time (`refreshed_at`, UTC), windows, scored periods, sizes and validation summary |
 | `final_district_shapes` | 59 | District outlines for the chat's maps, simplified by `kg_tables.district_shape_simplify_deg` (0.0006°, about 50 m) to 61 KB of GeoJSON |
+| `final_block_shapes` | 28,736 | Block outlines for the page's map: a block's parts merged, simplified by `blocks.shapes.simplify_deg` (0.00002°, about 2 m) and stored as integer coordinate deltas (2.2 MB, 0.72 MB gzipped) |
 
 ## 3. Target variable rules
 

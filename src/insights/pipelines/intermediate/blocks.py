@@ -5,8 +5,11 @@ A block's district is the most common community district among its lots; blocks 
 cell ids are stable between runs. Restaurants join by bbl; litter baskets go to the block of the nearest lot within
 nearest_lot_max_m. Every lot address is kept as an address directory.
 """
+import io
+import json
 import re
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
@@ -116,6 +119,35 @@ def address_table(raw_pluto, kg_blocks):
     a = pd.DataFrame({"address": p.address.fillna("").str.upper().str.strip(), "bbl": p.bbl.values})
     a["block_id"] = (p.block_code.map(kg_blocks.set_index("block_code").block_id)).values
     return a[a.address != ""].reset_index(drop=True)
+
+
+def _deltas(ring, origin, scale):
+    flat, px, py = [], 0, 0
+    for lon, lat in ring:
+        x, y = round((lon - origin[0]) * scale), round((lat - origin[1]) * scale)
+        flat += [x - px, y - py]
+        px, py = x, y
+    return flat
+
+
+def block_shapes(raw_block_shapes, kg_blocks, blocks):
+    """Each block's outline for the page's map, from the Department of Finance tax map: a block's parts merged into one shape,
+    simplified, and stored compactly as {origin, scale, ids, shapes}, where each shape is a list of polygons, each a list of rings,
+    each ring a flat list of integer coordinate deltas (scale per degree from origin). Blocks with no outline are left out."""
+    spec = blocks["shapes"]
+    g = gpd.read_file(io.BytesIO(raw_block_shapes.encode()))
+    g["block_code"] = g.boro.astype(int) * 100000 + g.block.astype(int)
+    g = g[g.block_code.isin(kg_blocks.block_code)].dissolve("block_code")
+    g["geometry"] = g.geometry.simplify(spec["simplify_deg"], preserve_topology=True)
+    block_id = kg_blocks.set_index("block_code").block_id
+    ids, shapes = [], []
+    for code, geom in g.geometry.items():
+        if geom is None or geom.is_empty:
+            continue
+        polys = [geom] if geom.geom_type == "Polygon" else list(geom.geoms)
+        shapes.append([[_deltas(r.coords, spec["origin"], spec["scale"]) for r in [p.exterior, *p.interiors]] for p in polys])
+        ids.append(block_id[code])
+    return json.dumps({"origin": spec["origin"], "scale": spec["scale"], "ids": ids, "shapes": shapes}, separators=(",", ":"))
 
 
 def nearest_block(lat, lon, raw_pluto, kg_blocks, max_m):

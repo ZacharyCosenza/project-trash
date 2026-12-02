@@ -3,7 +3,7 @@ from kedro.pipeline import Pipeline, node, pipeline
 from .nodes import apply_driver_rules, driver_links, insights_meta, place_aggregates, publish
 
 KG_TABLES = ["places", "blocks", "addresses", "sites", "calls_recent", "block_calls_daily", "observations_daily", "observations_monthly", "descriptors_daily",
-             "context_events", "feature_map", "district_shapes"]
+             "context_events", "feature_map", "district_shapes", "block_shapes"]
 
 
 def create_pipeline(**kwargs) -> Pipeline:

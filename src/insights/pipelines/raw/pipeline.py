@@ -1,6 +1,6 @@
 from kedro.pipeline import Pipeline, node, pipeline
 
-from .nodes import (pull_311_calls, pull_baskets, pull_districts, pull_permits, pull_pluto, pull_restaurants,
+from .nodes import (pull_311_calls, pull_baskets, pull_block_shapes, pull_districts, pull_permits, pull_pluto, pull_restaurants,
                     pull_tonnage, pull_weather)
 
 WINDOW, INGEST = "params:data_window", "params:ingest"
@@ -17,4 +17,5 @@ def create_pipeline(**kwargs) -> Pipeline:
         node(pull_restaurants, INGEST, "raw_restaurants", name="pull_restaurants"),
         node(pull_baskets, INGEST, "raw_baskets", name="pull_baskets"),
         node(pull_districts, INGEST, "raw_districts", name="pull_districts"),
+        node(pull_block_shapes, INGEST, "raw_block_shapes", name="pull_block_shapes"),
     ])

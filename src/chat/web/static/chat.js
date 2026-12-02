@@ -3,7 +3,38 @@ const form = document.getElementById("ask");
 const question = document.getElementById("question");
 const send = document.getElementById("send");
 const greeting = document.getElementById("empty").cloneNode(true);
+const unlockForm = document.getElementById("unlock");
+const pin = document.getElementById("pin");
+const pinError = document.getElementById("pin-error");
 let busy = false;
+let unlocked = null;
+
+function showUnlock(on) {
+  unlockForm.hidden = !on;
+  form.hidden = on;
+  if (on) pin.focus();
+}
+
+fetch("/api/heartbeat", {method: "POST"}).then((r) => r.json()).then((d) => {
+  unlocked = Boolean(d.ok);
+}).catch(() => {});
+
+unlockForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  pinError.textContent = "";
+  const response = await fetch("/api/unlock", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({pin: pin.value})});
+  const data = await response.json().catch(() => ({}));
+  pin.value = "";
+  if (response.ok) {
+    unlocked = true;
+    showUnlock(false);
+    question.focus();
+  } else if (data.attempts_left > 0) {
+    pinError.textContent = `That PIN is wrong. ${data.attempts_left} ${data.attempts_left === 1 ? "try" : "tries"} left.`;
+  } else {
+    pinError.textContent = `Too many wrong PINs from this network. Try again in ${data.lockout_hours || 24} hours.`;
+  }
+});
 
 const SAYINGS = [
   "Walkin' here, walkin' here",
@@ -84,7 +115,9 @@ async function ask(text) {
       body: JSON.stringify({message: text}),
     });
     if (response.status === 401) {
-      window.location.reload();
+      unlocked = false;
+      bubble.textContent = "Enter the PIN below, then ask me again.";
+      showUnlock(true);
       return;
     }
     const reader = response.body.getReader();
@@ -135,6 +168,10 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   const text = question.value.trim();
   if (!text || busy) return;
+  if (unlocked === false) {
+    showUnlock(true);
+    return;
+  }
   question.value = "";
   ask(text);
 });

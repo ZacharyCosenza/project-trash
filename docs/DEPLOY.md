@@ -2,7 +2,7 @@
 
 This guide covers how project-trash runs in production: the nightly refresh, the chat page, and where the data lives. **Part 1** sets everything up once. **Part 2** covers the routine work: checking the nightly run, shipping code changes, and fixing the usual problems. Every command comes with what it does and why we use it.
 
-The site is https://trash-chat.fly.dev (PIN required).
+The site is https://trash-chat.fly.dev. The block map is open to anyone; asking Dumpy needs the PIN.
 
 ## How it fits together
 
@@ -64,7 +64,7 @@ flowchart TB
 
 A night takes about 16 minutes, or 24 with training. On Fly, the first block run (all stages plus training and validation) took 34 minutes, 03:35 to 04:10 UTC, with `score` at 3 min 45 s.
 
-**Data volumes:** raw 95 MB, intermediate 100 MB, model 100 MB, final 62 MB.
+**Data volumes:** raw 145 MB (50 MB of it the tax block outlines), intermediate 102 MB, model 100 MB, final 64 MB.
 
 ### What is inside the image
 
@@ -295,7 +295,7 @@ fly machine list --app trash-chat
 | `fly secrets list` | Shows the secrets | Check: every secret now `Deployed` |
 | `fly machine list` | Shows the app's machines | Check: one machine. If there are two, run `fly scale count 1 --app trash-chat` |
 
-Open https://trash-chat.fly.dev, enter the PIN and ask a question.
+Open https://trash-chat.fly.dev, check the map loads, then ask Dumpy a question and enter the PIN when the chat panel asks for it.
 
 ### 7. Create the nightly machine
 
@@ -442,10 +442,13 @@ To find leftovers after any change, list the bucket and compare it with the cata
 
 | Feature | Detail |
 |---|---|
-| PIN | `/api/unlock` compares the PIN in constant time and sets a 30-day `httponly` cookie, signed with a key derived from the PIN |
+| PIN | Only the chat needs it: `/api/chat` and `/api/reset` refuse without the cookie, and the chat panel shows a PIN form before the first question. `/api/unlock` compares the PIN in constant time and sets a 30-day `httponly` cookie, signed with a key derived from the PIN. The map, its data and `/api/shapes` are public |
 | Attempt limit | 3 wrong PINs from one IP lock it out for 24 hours (`web.pin_max_attempts`, `web.pin_lockout_hours`). The counts sit in `logs/pin_attempts.json` as hashed IPs, and a correct PIN clears them. Someone with many IP addresses still gets 3 tries per address |
 | Conversations | Each browser gets a thread cookie. The last 6 turns are kept in memory; Reset starts a new thread, and a restart clears every thread |
 | Concurrency | Several visitors can chat at once; two questions sent together finished in about 8 s each |
 | Idle stop | The app exits after 10 minutes with no requests or open streams, and Fly starts it on the next visit (`auto_start_machines` in `fly.toml`) |
+| Block map | The page opens on a map of every tax block (MapLibre GL 4.7.1, saved in `static/vendor/` with its licence; no basemap or tiles, so no outside service), coloured by the KPI or feature chosen in the header (KPIs as calls in the last 4 weeks, their 4-week change, or the 28-day chance of a call; features only if they vary by place, since citywide weather and calendar features would colour every block the same), with the data's end date and refresh time. Clicking a block opens its card. Settings are in `parameters_chat.yml` (`chat.map`). Public endpoints: `GET /api/map/layers`, `/api/map/shapes?v=<version>` (cached a day per version), `/api/map/values?layer=&mode=` and `/api/map/block/<id>?layer=&mode=`. The chat refuses to start without `final_block_shapes`, so run the refresh before the first chat deploy that needs it |
+| Caching | The pages link every script and stylesheet as `/static/<file>?v=<hash of the static files>`, cached for a year; the pages themselves and unversioned files are re-checked on every visit (`Cache-Control: no-cache`). So a deploy can never leave a browser with the new page and old styles. Link any new static file the same way: as `src="/static/..."` or `href="/static/..."` in `index.html` |
+| Dumpy panel | The chat sits on the right, headed "Ask Dumpy!"; on a phone it is a sheet opened by the "Ask Dumpy!" button. A block card's "Ask Dumpy about this block" fills in the question |
 | Charts and maps | At most one per answer, in a card under the bubble, drawn by `static/visuals.js` from a spec the server builds ([AGENTIC.md](AGENTIC.md) section 6). Maps fetch the district outlines once from `GET /api/shapes`, which needs the PIN cookie and is cached for a day. The chat refuses to start if `final_district_shapes` is missing, so a refresh that publishes it must run before a chat deploy that needs it |
 | Mascot | Dumpy answers from a speech bubble and wiggles while he works, with NYC status lines. His image is `src/chat/web/static/dumpy.png`, a transparent, resized copy of `docs/images/dumpy.png`, because `docs/` isn't copied into the image |

@@ -1,21 +1,25 @@
-"""The chat web service: a PIN-gated chat page that streams answers and logs every turn.
+"""The web service: a public block map with the Dumpy chat beside it. Only the chat needs the PIN; it streams answers and logs every turn.
 
 Routes:
-  GET  /                  the chat page, or the PIN page until the browser has unlocked
+  GET  /                  the page: the block map and the chat panel (the panel asks for the PIN before the first question)
   POST /api/unlock        checks the PIN (CHAT_PIN) and sets a signed cookie; pin_max_attempts wrong PINs lock that IP out for pin_lockout_hours
-  POST /api/chat          streams one answer as NDJSON events (status, text, replace, visual, done, error)
+  POST /api/chat          streams one answer as NDJSON events (status, text, replace, visual, done, error); needs the PIN cookie, as does reset
   POST /api/reset         clears this browser's conversation and starts a new thread
-  POST /api/heartbeat     keeps the machine awake while a page is open
-  GET  /api/shapes        the district outlines the page's maps draw (unlocked browsers only)
+  POST /api/heartbeat     keeps the machine awake while a page is open, and says whether this browser has unlocked the chat
+  GET  /api/shapes        the district outlines the chat's maps draw
+  GET  /api/map/layers    the block map's layers, default and refresh time; /api/map/shapes?v= the block outlines (cached by version);
+                          /api/map/values?layer=&mode= every block's value and colour; /api/map/block/<id>?layer=&mode= a block's card
   POST /api/admin/reload  bearer CRON_TOKEN; stops the app so its next start loads the new final layer
   GET  /healthz           health check
 
 Each turn is written as one JSON file to <logs>/chat/<YYYY-MM-DD>/<thread>-<turn>.json (logs/ locally, the Tigris bucket on Fly).
 """
+import gzip
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -24,10 +28,11 @@ from pathlib import Path
 
 import fsspec
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import conf
+from .. import map_view as MAPV
 from ..agent import ask_stream
 from ..graph import META, PARAMS, SETTINGS, SHAPES
 
@@ -67,12 +72,21 @@ ATTEMPTS = _load_attempts()  # hashed client IP -> times of its wrong PINs; kept
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+# A hash of every static file: the pages link their scripts and styles as /static/<file>?v=<hash>, so a browser never mixes a new page
+# with old cached scripts or styles after a deploy.
+ASSET_VERSION = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(STATIC.rglob("*")) if f.is_file())).hexdigest()[:10]
+STATIC_LINK = re.compile(r'((?:src|href)="/static/[^"?]+)"')
+PAGE = STATIC_LINK.sub(rf'\1?v={ASSET_VERSION}"', (STATIC / "index.html").read_text())
 
 
 @app.middleware("http")
 async def touch(request: Request, call_next):
     STATE["last_seen"] = time.time()
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        versioned = request.query_params.get("v") == ASSET_VERSION
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if versioned else "no-cache"
+    return response
 
 
 def _sign(expiry):
@@ -115,7 +129,7 @@ def _recent_failures(client):
 
 @app.get("/")
 def index(request: Request):
-    return FileResponse(STATIC / ("index.html" if _unlocked(request) else "pin.html"))
+    return HTMLResponse(PAGE, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/healthz")
@@ -151,9 +165,41 @@ async def unlock(request: Request):
 
 @app.get("/api/shapes")
 def shapes(request: Request):
-    if not _unlocked(request):
-        return JSONResponse({"error": "locked"}, status_code=401)
-    return JSONResponse(SHAPES, headers={"Cache-Control": "private, max-age=86400"})
+    return JSONResponse(SHAPES, headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _json_gz(request, body, cache="no-cache"):
+    """Gzipped JSON bytes, or plain JSON for a client that doesn't accept gzip."""
+    headers = {"Cache-Control": cache, "Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(body, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+    return Response(gzip.decompress(body), media_type="application/json", headers=headers)
+
+
+@app.get("/api/map/layers")
+def map_layers(request: Request):
+    return JSONResponse(MAPV.layers())
+
+
+@app.get("/api/map/shapes")
+def map_shapes(request: Request, v: str = ""):
+    return _json_gz(request, MAPV.SHAPES_GZ, "public, max-age=86400" if v == MAPV.SHAPES_VERSION else "no-cache")
+
+
+@app.get("/api/map/values")
+def map_values(request: Request, layer: str, mode: str = "recent"):
+    try:
+        return _json_gz(request, MAPV.values(layer, mode if mode in MAPV.MODES else "recent"), "public, max-age=600")
+    except MAPV.MapError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.get("/api/map/block/{block_id}")
+def map_block(request: Request, block_id: str, layer: str, mode: str = "recent"):
+    try:
+        return JSONResponse(MAPV.block_card(block_id.upper(), layer, mode))
+    except MAPV.MapError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
 
 
 @app.post("/api/heartbeat")

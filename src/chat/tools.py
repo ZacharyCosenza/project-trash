@@ -405,25 +405,37 @@ def tool_rank_entities_by_change(kpi: str, level: str = "District", scope: str =
     """Rank places, blocks or addresses of one level inside a scope for a rolling week or month: by change against the window before (who rose or fell most),
     by calls per 1,000 residential units (who has the most relative to housing), or by count. kpi="all" ranks each place once on all six trash KPIs combined.
     For the worst or best districts or boroughs use by="rate" and say so; for the worst blocks or addresses use by="count".
+    A driver that varies by place can be ranked too: small-building share, restaurants, vacant or industrial land and litter baskets (blocks and up), refuse
+    tonnage and construction permits (districts and up). Weather and calendar drivers are citywide, the same everywhere, so they can't be ranked.
 
     Args:
-        kpi: KPI name, or "all" for the six trash KPIs combined.
+        kpi: KPI name, "all" for the six trash KPIs combined, or a driver name.
         level: District (default), Borough, Block (blocks inside the scope; counts cover the last 13 weeks) or Site (addresses inside the scope, within the recent window: by count over the week or month, by change over the week).
         scope: Place to rank inside (default NYC), e.g. a borough or district id.
         period: week (7 days) or month (28 days, default), ending on the current day.
         end_date: Last day of the window, only for a question about a dated past period.
-        by: change (default), rate or count.
+        by: change (default), rate or count. For a driver: value (its level), rate (refuse tonnage and permits per 1,000 residential units) or change.
         order: highest (default) or lowest.
         n: How many to show (default 10).
     """
-    k, err = (kpi, None) if kpi == "all" else _kpi(kpi)
-    if err:
-        return err
     root, err = _place(scope)
     if err:
         return err
     if level not in LEVELS or LEVELS.index(level) >= LEVELS.index(TYPE_OF[root]):
         return _error(f"level must be below {TYPE_OF[root]}: one of {', '.join(LEVELS[:LEVELS.index(TYPE_OF[root])])}")
+    if internal(kpi) in DRIVERS:
+        driver = internal(kpi)
+        try:
+            s, e = _period(period, end_date)
+            rows, total, extra = A.rank_driver(driver, level, root, s, e, by, order, int(n))
+        except (ValueError, NotReportable) as e2:
+            return _error(str(e2))
+        static = METRIC[driver]["time_grain"] == "static"
+        return _json({"driver": driver, "level": level, "scope": _label(root), **({} if static else {"window": [str(s.date()), str(e.date())]}),
+                      "order": order, "shown": len(rows), "ranked": total, "rows": rows, **extra})
+    k, err = (kpi, None) if kpi == "all" else _kpi(kpi)
+    if err:
+        return err
     try:
         s, e = _period(period, end_date)
         ps, pe = A.previous_window(s, e)
@@ -626,7 +638,7 @@ def tool_show_visual(kind: str, kpi: str = "", metric: str = "", entity_ids: str
         kind: trend (one KPI or driver over time for 1 to 3 places), reasons (what raises or lowers a KPI for one place or block), ranking (the top 5 places
             or blocks, with the one the answer names highlighted), place_map (where a place, block or address is), blocks_map (the top 5 blocks in one
             district on a map, by chance or count) or districts_map (the districts of a borough or the city shaded by rate, or by driver).
-        kpi: KPI name, for reasons and ranking.
+        kpi: KPI name, for reasons and ranking; for ranking, also a driver that varies by place (block traits, refuse tonnage, permits) to rank by its value.
         metric: For trend, the KPI or driver; for ranking or districts_map by driver, the driver.
         entity_ids: Comma-separated place, block or site ids. trend: 1 to 3 places. reasons and place_map: the one place, block or address. ranking,
             blocks_map and districts_map: the one the answer names (optional).
@@ -635,7 +647,8 @@ def tool_show_visual(kind: str, kpi: str = "", metric: str = "", entity_ids: str
         direction: reasons only: raising (high, worst, likely, rising) or lowering (low, best, falling), matching the question.
         level: ranking only: District, Borough or Block.
         scope: ranking and maps: the place to rank or map inside (default NYC); a district for blocks_map, a borough or NYC for districts_map.
-        by: ranking: rate, count, change, chance (blocks in the next 28 days) or driver (where a driver raises calls most). blocks_map: chance or count.
+        by: ranking: rate, count, change, chance (blocks in the next 28 days) or driver (where a driver raises calls most); for a driver in kpi, value or rate.
+            blocks_map: chance or count.
             districts_map: rate or driver.
         order: ranking only: highest (default) or lowest.
         period: week or month (default) for reasons and ranking; for ranking by driver, month or next.
@@ -665,7 +678,9 @@ def tool_show_visual(kind: str, kpi: str = "", metric: str = "", entity_ids: str
             if err:
                 return err
             k = None
-            if kpi and kpi != "all":
+            if internal(kpi) in DRIVERS:
+                k = internal(kpi)
+            elif kpi and kpi != "all":
                 k, err = _kpi(kpi)
                 if err:
                     return err

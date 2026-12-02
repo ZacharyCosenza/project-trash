@@ -16,6 +16,7 @@ def create_pipeline(**kwargs) -> Pipeline:
         node(A.district_shapes, ["int_districts", "params:kg_tables"], "int_district_shapes", name="district_shapes"),
         node(B.block_table, ["raw_pluto", "raw_restaurants", "raw_baskets", "params:places", "params:blocks"], "int_blocks", name="block_table"),
         node(B.address_table, ["raw_pluto", "int_blocks"], "int_addresses", name="address_table"),
+        node(B.block_shapes, ["raw_block_shapes", "int_blocks", "params:blocks"], "int_block_shapes", name="block_shapes"),
         node(A.place_table, ["int_districts", "int_blocks", "params:places"], "int_places", name="place_table"),
         node(A.call_table, ["raw_311_calls", "int_places", "int_blocks", "raw_pluto", "params:metrics", "params:places", WINDOW, "params:blocks"],
              "int_calls", name="call_table"),

@@ -16,7 +16,7 @@ Use the project venv: `.venv/bin/python`, `.venv/bin/kedro`.
 .venv/bin/kedro run --pipelines final # republish final tables and business rules only
 .venv/bin/python -m chat.run --ask "Which blocks in Bushwick are most likely to get dumping calls?" --trace # one ungraded question, with tool calls
 .venv/bin/python -m chat.run --only 3 12 13 # selected eval questions (1-based)
-.venv/bin/python -m chat.run # full eval, 25 questions, ~$2.05
+.venv/bin/python -m chat.run # full eval, 28 questions, ~$2.30
 PORT=8091 .venv/bin/python -m chat.web # web page locally (8080 is taken by a local Airflow)
 docker build -t trash-chat:test . # image check before a deploy
 ```
@@ -51,8 +51,9 @@ Model training, `chat.run` and anything else that calls the Anthropic API cost m
   - Each call gets its own tool trace (`make_tools(trace)`). Keep it that way: no module-level mutable state in the agent, because several users chat at once.
 - **Charts and maps** (`src/chat/visuals.py`, `static/visuals.js`, `docs/AGENTIC.md` section 6): the agent calls `show_visual` where a skill's Visual line says; the server builds the spec from the same functions the tools use, never from the agent's numbers. `traced` keeps the spec on the trace and gives the agent one line; `ask_stream` sends a `visual` event after the answer. At most one per answer, refused when too thin or too dense, and the answer never mentions it. Maps use `final_district_shapes`, served by `/api/shapes`.
 - **Web** (`src/chat/web/`): FastAPI, NDJSON streaming, plain-JS page with no build step, NYC blue `#0039a6` and orange `#ff6319`.
+  - The page is a block map (`static/map.js`, MapLibre vendored in `static/vendor/`) with the Dumpy chat on the right. `src/chat/map_view.py` serves each layer's value and colour class per block and a block's card from the same functions as the tools; layers, colours, quantiles and card weeks are in `chat.map`. The outlines come from `final_block_shapes` (pipeline: `raw_block_shapes` → `blocks.block_shapes`); values are aligned with the outlines' ids and carry their version. `app.py` stamps every `/static/` link in the pages with a hash of the static files, so never cache an unversioned page or asset.
   - The bot is Dumpy, the mascot: `static/dumpy.png` is a transparent, resized copy of `docs/images/dumpy.png` (`docs/` isn't in the image). Every answer is his speech bubble. While he works, the page shows `TOOL_STATUS` lines and rotating NYC sayings (`SAYINGS` in `chat.js`); answers themselves keep the house style.
-  - PIN cookie signed with a key derived from `CHAT_PIN`.
+  - Only the chat needs the PIN (`/api/chat`, `/api/reset`): the map and its data are public, and the chat panel shows a PIN form before the first question. PIN cookie signed with a key derived from `CHAT_PIN`.
   - 3-attempt IP lockout, persisted to `<logs>/pin_attempts.json`.
   - Conversations are in memory, so the chat must run on one machine.
   - One JSON log per turn in `<logs>/chat/<date>/`.
@@ -129,4 +130,4 @@ How:
   - The portfolio uses `validation.png`, `drivers_by_call_type.png`, `shap_missed_collection.png` and `dumpy.png` (a copy of `dumpy_small.png`); copy updated versions into its folder.
 - **Check the portfolio:** `quarto render projects/knowledge-graph-agent/index.qmd` from `/home/zaccosenza/code/portfolio`. Diagrams there use Quarto `{mermaid}` blocks; in the README they use GitHub `mermaid` blocks.
 - **Wording:** describe drivers as causes, as the chat does, and keep the limitations honest: SHAP associations, a small self-written eval, one weather station, history-dominated predictions.
-- **Links:** live site https://trash-chat.fly.dev (PIN required), code https://github.com/ZacharyCosenza/project-trash.
+- **Links:** live site https://trash-chat.fly.dev (the map is open; asking Dumpy needs a PIN), code https://github.com/ZacharyCosenza/project-trash.

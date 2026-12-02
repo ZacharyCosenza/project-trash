@@ -4,7 +4,7 @@
 
 Meet **Dumpy**, a New York litter basket with something to say. Ask him plain questions about the city's 311 trash complaints and get short answers backed by data: what is happening, where, why, and what is likely next, from the whole city down to a single block.
 
-**Live:** [trash-chat.fly.dev](https://trash-chat.fly.dev) (PIN required) · **Code:** [ZacharyCosenza/project-trash](https://github.com/ZacharyCosenza/project-trash)
+**Live:** [trash-chat.fly.dev](https://trash-chat.fly.dev) (the map is open; asking Dumpy needs a PIN) · **Code:** [ZacharyCosenza/project-trash](https://github.com/ZacharyCosenza/project-trash)
 
 > **How many Brooklyn blocks are expected to get a missed collection call in the next 28 days?**
 > About 602 of Brooklyn's 7,598 blocks are expected to get a missed collection call in the next 28 days, compared with 665 expected over the last 4 weeks, when 619 blocks did get a call. The drop comes from the time of year, which removes about 15 expected blocks, and from rainfall (47.3 mm at Central Park over the previous 4 weeks), which removes about 9. Rain changes how well bags hold up on the curb and how much time people spend outdoors.
@@ -18,6 +18,7 @@ Meet **Dumpy**, a New York litter basket with something to say. Ask him plain qu
 |---|---|
 | **Covers** | Six kinds of trash complaint, from 2022 to two days ago, across 5 boroughs, 59 community districts, 28,737 tax blocks and every tax-lot address |
 | **Answers** | What changed, where it is worst, why it is high or rising, and which blocks are most likely to get a call in the next 28 days |
+| **The page** | A map of all 28,736 tax blocks, coloured by any 311 trash call type (recent calls, their 4-week change, or the 28-day chance of a call) or by a feature that varies by place, with the data's refresh time. Click a block for its recent calls and chance of a call, and ask Dumpy about it in the panel on the right |
 | **Refreshed** | Every night from NYC Open Data and a weather archive; the model is retrained weekly |
 | **Built with** | Kedro, XGBoost and SHAP for the data and model; a Claude agent with tools for the chat; FastAPI on Fly.io |
 | **Kind of tool** | Analytics: numbers against a comparison. Nothing is labelled a problem, on track or off track |

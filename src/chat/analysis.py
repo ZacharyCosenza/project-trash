@@ -15,6 +15,7 @@ from .graph import (BLOCK_START, DATA_END, DATA_START, KPIS, LEVELS, METRIC, NAM
 from .store import NotReportable, kpi_rate_per_1k, per_day, value
 
 PERIODS = {"week": 7, "month": 28}
+BLOCK_DRIVER_MIN = SETTINGS["tools"]["block_driver_min"]
 PEER_PARENT = SETTINGS["analysis"]["peer_level_parent"]
 GRAINS = {"day": "D", "week": "W-SUN", "month": "M", "quarter": "Q", "year": "Y"}
 
@@ -216,6 +217,60 @@ def rank(kpi, level, scope, s, e, by="change", order="highest", n=10, min_calls=
     rows = [r for r in rows if r[key] is not None]
     rows.sort(key=lambda r: r[key], reverse=(order == "highest"))
     return rows[:n], len(rows), {}
+
+
+def block_driver_values(metric, block_ids):
+    """A block trait (a ratio of block components) for each block, NaN where its denominator is below block_driver_min."""
+    spec = METRIC[metric]
+    num, den = store.STATIC[spec["numerator"]].reindex(block_ids), store.STATIC[spec["denominator"]].reindex(block_ids)
+    return (num / den * spec.get("scale", 1)).where(den >= max(BLOCK_DRIVER_MIN.get(spec["denominator"], 0), 1e-9))
+
+
+def rank_driver(metric, level, scope, s, e, by="value", order="highest", n=10):
+    """Places or blocks inside scope by a driver: its value over the window (a ratio as it is, a sum in total or, with by rate, per 1,000
+    residential units), or its change per day against the window before. A citywide driver is the same everywhere, and a driver is never
+    ranked below the level it is measured on. Blocks need a large enough denominator (block_driver_min)."""
+    spec = METRIC[metric]
+    on = spec["measured_on"]
+    if on == "City":
+        raise NotReportable(f"{metric} is citywide (one value for the whole city each day), so every place has the same value and there is nothing to rank")
+    if LEVELS.index(level) < LEVELS.index(on):
+        raise NotReportable(f"{metric} is measured per {on.lower()}: rank {on.lower()}s or larger places")
+    static, notes = spec["time_grain"] == "static", []
+    if by == "change" and static:
+        by = "value"
+        notes.append(f"{metric} does not change over time, so places are ranked by its value")
+    if by == "rate" and spec.get("rollup") != "sum":
+        by = "value"
+        notes.append(f"{metric} is already relative ({spec.get('unit')}), so places are ranked by its value")
+    by = "value" if by == "count" else by
+    members = under(scope, level)
+    unit = f"{spec.get('unit', '')} per 1,000 residential units".strip() if by == "rate" else spec.get("unit", "")
+    if level == "Block":
+        vals = block_driver_values(metric, members).dropna().sort_values(ascending=order != "highest")
+        rows = [{**store.block_label(b), "value": clean(v, 4)} for b, v in vals.head(n).items()]
+        notes.append(f"blocks with fewer than {BLOCK_DRIVER_MIN.get(spec['denominator'], 0)} {spec['denominator'].replace('_', ' ')} are left out")
+        tied = int((vals == vals.iloc[0]).sum()) if len(vals) else 0
+        if tied > 1:
+            notes.append(f"{tied} blocks share the top value, {clean(vals.iloc[0], 4)}; the ones shown are examples, not a ranking among them")
+        return rows, len(vals), {"measured_as": spec["description"], "unit": unit, "tied_at_top": tied, "note": "; ".join(notes)}
+    rows = []
+    for p in members:
+        if by == "change":
+            c = change(metric, p, s, e)
+            rows.append({"id": p, "name": NAME_OF[p], "per_day": c["per_day"], "previous_per_day": c["previous_per_day"], "change": c["change"]})
+            continue
+        v = value(metric, p, s, e)[0]
+        if by == "rate":
+            units = value("residential_units", p, s, e)[0]
+            v = v / units * 1000 if units else np.nan
+        rows.append({"id": p, "name": NAME_OF[p], "value": clean(v, 4)})
+    key = "change" if by == "change" else "value"
+    rows = sorted((r for r in rows if r[key] is not None), key=lambda r: r[key], reverse=order == "highest")
+    extra = {"measured_as": spec["description"], "unit": unit}
+    if notes:
+        extra["note"] = "; ".join(notes)
+    return rows[:n], len(rows), extra
 
 
 @lru_cache(maxsize=None)

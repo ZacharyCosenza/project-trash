@@ -24,8 +24,25 @@ def _get(url, tries=3):
     raise RuntimeError(url)
 
 
+def _get_json(url, tries=6):
+    """JSON from url, retrying when the reply isn't JSON or is an error object: Open-Meteo sometimes answers 200 with an error message
+    while it rewrites its recent files."""
+    for i in range(tries):
+        body = _get(url)
+        try:
+            data = json.loads(body)
+            if not (isinstance(data, dict) and data.get("error") is True):
+                return data
+            reason = data.get("reason", "error reply")
+        except ValueError:
+            reason = body[:80].decode(errors="replace")
+        log.warning("retry %s (%s): not usable JSON: %s", url[:90], i, reason)
+        time.sleep(15 * (i + 1))
+    raise RuntimeError(f"no usable JSON from {url[:90]} after {tries} tries")
+
+
 def _soql(ingest, dataset, params):
-    return json.loads(_get(ingest["socrata"].format(ingest["datasets"][dataset]) + ".json?" + urllib.parse.urlencode(params)))
+    return _get_json(ingest["socrata"].format(ingest["datasets"][dataset]) + ".json?" + urllib.parse.urlencode(params))
 
 
 def _paged(ingest, dataset, params):
@@ -74,7 +91,7 @@ def pull_tonnage(data_window, ingest):
 def pull_weather(data_window, ingest):
     w = ingest["weather"]
     q = {"latitude": w["latitude"], "longitude": w["longitude"], "start_date": data_window["start"], "end_date": data_window["end"], "daily": w["daily"], "timezone": w["timezone"]}
-    return json.loads(_get(w["url"] + "?" + urllib.parse.urlencode(q)))
+    return _get_json(w["url"] + "?" + urllib.parse.urlencode(q))
 
 
 def pull_pluto(ingest):
@@ -88,6 +105,12 @@ def pull_restaurants(ingest):
 
 def pull_baskets(ingest):
     return _paged(ingest, "baskets", {"$select": "baskettype,latitude,longitude"})
+
+
+def pull_block_shapes(ingest):
+    """The Department of Finance tax block outlines (one row per block part), as GeoJSON."""
+    params = {"$select": "boro,block,the_geom", "$limit": 100000}
+    return _get(ingest["socrata"].format(ingest["datasets"]["block_shapes"]) + ".geojson?" + urllib.parse.urlencode(params)).decode()
 
 
 def pull_districts(ingest):

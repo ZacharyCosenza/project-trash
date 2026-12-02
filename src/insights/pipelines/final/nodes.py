@@ -7,6 +7,8 @@ c_f = chance - sigmoid(margin - phi_f) (the chance minus the chance without the 
 (the sum of chances) and, per factor, the sum of surfaced contributions, the expected blocks it adds or removes. Views:
 level_month, level_next, change_month (month against previous_month), change_next (next against month).
 """
+from datetime import datetime, timezone
+
 import numpy as np
 import pandas as pd
 
@@ -160,6 +162,7 @@ def insights_meta(model, int_block_inputs, int_feature_map, model_validation_sum
     w0, w1 = model["trained_weeks"]
     periods = model_block_scores.drop_duplicates("period").set_index("period")[["period_start", "period_end"]]
     return {
+        "refreshed_at": datetime.now(timezone.utc).isoformat(timespec="minutes"),
         "data_window": [data_window["start"], data_window["end"]],
         "site_calls_window": [str((end - pd.Timedelta(days=kg_tables["site_calls_days"] - 1)).date()), data_window["end"]],
         "block_calls_window": [str((end - pd.Timedelta(days=kg_tables["block_calls_days"] - 1)).date()), data_window["end"]],

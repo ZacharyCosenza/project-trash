@@ -21,6 +21,7 @@ ingest:
     tonnage: ebb7-mvp5
     permits: rbx6-tga4
     districts: 5crt-au7u
+    block_shapes: akq4-haa2  # Department of Finance tax block outlines, for the page's map
   weather:
     url: "https://archive-api.open-meteo.com/v1/archive"
     latitude: 40.7812
@@ -44,6 +45,10 @@ blocks:
   nearest_lot_max_m: 60  # baskets, and calls without a bbl (display only), go to the nearest lot within this distance
   name_streets: 2  # a block is named by its most common streets
   weeks_since_cap: 260
+  shapes:  # block outlines for the page's map: simplified, then stored as integers (scale per degree from origin), each ring as deltas
+    simplify_deg: 0.00002  # about 2 m
+    origin: [-74.3, 40.45]
+    scale: 100000
 
 # ====================================================================================================
 # Places: boroughs, DSNY district codes, neighbourhood names

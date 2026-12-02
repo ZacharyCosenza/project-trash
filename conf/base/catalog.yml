@@ -34,6 +34,10 @@ raw_districts:
   type: text.TextDataset
   filepath: ${globals:paths.raw}/raw_districts.geojson
 
+raw_block_shapes:
+  type: text.TextDataset
+  filepath: ${globals:paths.raw}/raw_block_shapes.geojson
+
 
 # ---------- 2. intermediate: aggregates (KG tables) and features (intermediate pipeline) ----------
 int_calendar_days:
@@ -84,6 +88,10 @@ int_context_events:
 int_district_shapes:
   type: text.TextDataset
   filepath: ${globals:paths.intermediate}/district_shapes.geojson
+
+int_block_shapes:
+  type: text.TextDataset
+  filepath: ${globals:paths.intermediate}/block_shapes.json
 
 int_blocks:
   type: pandas.ParquetDataset
@@ -228,3 +236,7 @@ final_context_events:
 final_district_shapes:
   type: text.TextDataset
   filepath: ${globals:paths.final}/district_shapes.geojson
+
+final_block_shapes:
+  type: text.TextDataset
+  filepath: ${globals:paths.final}/block_shapes.json

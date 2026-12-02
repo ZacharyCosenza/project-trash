@@ -170,7 +170,7 @@ Every function in [tools.py](../src/chat/tools.py) whose name starts with `tool_
 | | `get_entity(entity_id)` | Where it sits and its typical conditions; for a block, its chance of each call type and its recent calls | Place tree, blocks, block scores |
 | Measure | `get_metric_series(entity_id, metric, ...)` | A KPI or driver over time, optionally by descriptor | Daily and monthly observations, block counts, descriptors |
 | | `compare_kpi(entity_id, kpi, period, end_date)` | A rolling week or month against the one before, and calls per 1,000 units | Daily observations, block counts |
-| | `rank_entities_by_change(kpi, level, scope, period, by, order, n)` | Districts, boroughs, blocks or sites ranked by change, rate or count | Same |
+| | `rank_entities_by_change(kpi, level, scope, period, by, order, n)` | Districts, boroughs, blocks or sites ranked by change, rate or count. Also a driver that varies by place, by its value: block traits from blocks up, refuse tonnage and permits from districts up (in total, per 1,000 homes or by change). Citywide drivers are refused, since every place has the same value | Same |
 | | `list_requests(entity_id, kpi, ...)` | Request-level calls: descriptors, top sites, repeat share, a sample | Recent calls (28 days) |
 | | `list_context_events(entity_id, ...)` | Holidays, ASP days, snow, heavy rain, heat, 311 data breaks | Context events |
 | Explain and outlook | `diagnose_entity(entity_id, kpi, period, end_date)` | The change, the level against peers, and why: `change_explained` and `level_explained` | Counts, block scores, place explanations |
@@ -286,7 +286,7 @@ flowchart LR
 |---|---|---|---|
 | `trend` | A line per place: counts for one place, calls per 1,000 residential units for 2–3 places, labelled at the line ends | summarize-changes 4 (over the past year, since a date, week by week); explain-drivers around a holiday or storm; forecast-next-month 4 (weekly, last 13 weeks) | One KPI or driver, ≤3 places, ≤60 points. Day grain over 42 days becomes weeks. Partial periods are left out with a note |
 | `reasons` | Bars of the conditions in the period and the time of year, from the list matching the question, in chance points (block) or expected blocks (place). A level view led by typical conditions becomes paired dots instead: the block against the median block in its district (a place against the city) | explain-drivers 0–3; forecast-next-month 2, 3 and 6 | ≥2 sized items for bars; typical conditions never get a size |
-| `ranking` | The top 5 as bars, the named one orange and the rest grey; when it ranks lower it takes 5th place with its rank. By change, a before-and-now dumbbell | locate (one KPI); summarize-changes 3; explain-drivers 1 when compared with peers, 4 within a district; forecast-next-month 1 in a borough or the city | ≥3 rows. Not for all six KPIs combined or addresses |
+| `ranking` | The top 5 as bars (by a KPI, or by a driver's own value such as vacant land), the named one orange and the rest grey; when it ranks lower it takes 5th place with its rank. By change, a before-and-now dumbbell | locate (one KPI); summarize-changes 3; explain-drivers 1 when compared with peers, 4 within a district; forecast-next-month 1 in a borough or the city | ≥3 rows. Not for all six KPIs combined or addresses |
 | `place_map` | The city's districts, zoomed to the place; its district is shaded and a block or address is a dot | drill-to-address; entity-lookup | Not for the whole city |
 | `blocks_map` | One district with its top 5 blocks by chance (or calls) as numbered dots, listed below | forecast-next-month 1 in a district | One district, ≥3 blocks |
 | `districts_map` | A borough's or the city's districts in 4 shades of blue (quartiles) by calls per 1,000 units or by the expected blocks a driver adds; the named or top one outlined in orange | explain-drivers 4 for a borough or the city | ≥3 districts with a value |
@@ -294,6 +294,8 @@ flowchart LR
 **No visual** for all six KPIs combined, descriptor splits, address rankings, compare_kpi alone, definitions and declined questions, or "what drives X in general".
 
 **Drawing.** [static/visuals.js](../src/chat/web/static/visuals.js) draws plain SVG with no library. Blue `#0039a6` is the main series, orange `#ff6319` the place or block asked about, grey context. Charts are drawn at the card's real width and redrawn on resize, so text keeps its size on a phone. Hovering shows each value. Maps fetch the district outlines once from `/api/shapes` (PIN-gated, cached for a day), project them as flat metres, and zoom the view from the whole city to the place over 0.7 s, or jump there under reduced motion. Dots appear once it settles.
+
+The page's block map is separate from the agent: `src/chat/map_view.py` serves it from the same final layer and functions, so a block's numbers on the map and in Dumpy's answers agree ([DEPLOY.md](DEPLOY.md), chat page reference).
 
 ## 7. Conversations, concurrency and logs
 
@@ -328,14 +330,14 @@ flowchart LR
 
 | Piece | Detail |
 |---|---|
-| Question set | [eval/experiments.yaml](../eval/experiments.yaml): one set of 25 questions across the seven skills, at place, block and address level, four of them trends over time. Each has `q`, the acceptable first `skills`, the acceptable `visual` kinds (or `none`), and `expect`: what a correct answer says, with numbers worked out from the tools |
+| Question set | [eval/experiments.yaml](../eval/experiments.yaml): one set of 28 questions across the seven skills, at place, block and address level, four of them trends over time and three driver rankings. Each has `q`, the acceptable first `skills`, the acceptable `visual` kinds (or `none`), and `expect`: what a correct answer says, with numbers worked out from the tools |
 | Grader | [grader.py](../src/chat/grader.py). It sees the question, the expectation, the suggested skills, every tool call with its output (up to 20,000 characters each) and the final answer. It fails an answer that misses or contradicts the expected facts, states numbers the tools didn't give, uses model language or quotes, explains with factors pushing the other way, pads a why or worst answer, invents data or a measure, labels a status, or wrongly declines or answers |
 | Grade | JSON: `verdict`, `answer_correct`, `grounded`, `tools_ok`, `failure_category`, `reason`. Categories: wrong_number, wrong_place, wrong_period_or_baseline, unsupported_claim, model_language, status_label, invented_measure, missed_refusal, false_refusal, incomplete, tool_error, wrong_driver |
 | Checked in code | Skill routing (`skill_ok`), the visual shown (`visual_ok`), tool errors and failures, and the format check, which turns a pass into a fail |
 
 ### Latest full run
 
-This run (2026-11-25) predates charts and maps and had 21 questions; the 25-question set with visual checks has not been run yet.
+This run (2026-11-25) predates charts and maps and had 21 questions; the 28-question set with visual checks has not been run yet.
 
 | Skill | Questions | Passed |
 |---|---|---|
@@ -360,7 +362,7 @@ This run (2026-11-25) predates charts and maps and had 21 questions; the 25-ques
 All six misses were about the style, not the numbers. The style editor and one expectation were tightened after this run, and neither change has been re-run yet. Each question was run once (`n_repeats: 1`), and the grader hasn't been checked against human labels. The README and the portfolio quote these figures, so keep all three identical.
 
 ```bash
-.venv/bin/python -m chat.run # full eval, 25 questions, ~$2.05
+.venv/bin/python -m chat.run # full eval, 28 questions, ~$2.30
 .venv/bin/python -m chat.run --only 4 7 # selected questions (1-based)
 .venv/bin/python -m chat.run --ask "Which blocks in Bushwick are most likely to get dumping calls?" --trace # one ungraded question, with tool calls
 .venv/bin/python -m chat.run --chat # multi-turn chat in the terminal
@@ -389,4 +391,4 @@ print(tool_rank_blocks_by_chance("Illegal dumping", "BK04", 5))
 print(tool_diagnose_entity("BK-03212", "Illegal dumping"))
 ```
 
-Anything that calls the API (`chat.run`, the web page) costs money: the full eval is about $2.05.
+Anything that calls the API (`chat.run`, the web page) costs money: the full eval is about $2.30.

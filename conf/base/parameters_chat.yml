@@ -28,6 +28,10 @@ chat:
     find_limit: 15
     sample_requests: 8
     block_rate_min_units: 20  # a block's calls per 1,000 units only with at least this many units
+    block_driver_min:  # a block is ranked on a driver ratio only when its denominator reaches this, so tiny blocks don't top the list
+      residential_units: 20
+      lots: 5
+      area_km2: 0.005
     min_expected_blocks: 0.5  # a place's factor is named only if it adds or removes at least this many expected blocks
     top_blocks: 5
   analysis:
@@ -35,6 +39,20 @@ chat:
       Block: District
       District: Borough
       Borough: City
+  map:  # the page's block map: which layers the toggle offers, how blocks are coloured, and what a block's card shows
+    kpis: all  # every KPI, or a list of tgt_ ids
+    features: [small_bldg_unit_share, restaurants, vacant_industrial_lot_share, litter_baskets, construction_permits, refuse_tons]  # citywide features (weather, calendar) would colour every block the same, so they are left out
+    groups: {kpi: 311 Trash Calls, feature: Predictive Features}  # the layer menu's headings
+    default_layer: tgt_illegal_dumping
+    default_mode: recent  # recent (calls in the last recent_days), change (against the recent_days before) or next (chance of a call in the next 28 days)
+    recent_days: 28
+    colors: ["#0039a6", "#7d9bd6", "#ece7f0", "#ffa877", "#ff6319"]  # low to high, NYC blue to orange
+    no_data_color: "#e3e6ec"
+    chance_quantiles: [0.5, 0.8, 0.9, 0.97]  # chance of a call: blue up to the 80th percentile of blocks, so only the top 10% are orange
+    orange_share: 0.10  # recent calls: orange starts at the call count whose share of blocks is closest to this (1 call for every KPI in Nov 2026)
+    change_edges: [-1, 0, 1, 2]  # change in calls: fell by 2 or more, fell by 1, no change, rose by 1, rose by 2 or more (rises stay under 10% of blocks)
+    min_share_for_own_class: 0.4  # when this share of blocks has the lowest value (usually 0), they get the first colour and the rest split the others
+    card_weeks: 6
   web:
     port: 8080
     idle_shutdown_seconds: 600  # on Fly, the app stops itself after this long with no request or open page; the next visit starts it again
